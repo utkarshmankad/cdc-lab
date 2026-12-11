@@ -1,0 +1,665 @@
+# 16-phase CI/CD pipeline. Canonical rules: .github/ci-cd-rules.md (if this file and the rules disagree, this file is wrong).
+# One job per phase, named exactly "Phase <N> / <name>" (section 4.3). Branch protection requires only "Phase 16 / CI gate".
+# Every job 2-15 runs only when Phase 1 marks it applicable; no other condition may skip a phase (section 5.1).
+# Contracts with M01: module images are tagged cdc-lab/<module>:${CDC_IMAGE_TAG} and docker-compose.yml consumes that tag;
+# the parent POM defines profiles `integration`, `contracts` and `coverage-gate` (jacoco:merge + jacoco:check, >= 0.80 line and branch).
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CDC_IMAGE_TAG: ci
+
+jobs:
+  phase-01-detect:
+    name: Phase 1 / Detect project state
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      applicability: ${{ steps.detect.outputs.applicability }}
+      run_02: ${{ steps.detect.outputs.run_02 }}
+      run_03: ${{ steps.detect.outputs.run_03 }}
+      run_04: ${{ steps.detect.outputs.run_04 }}
+      run_05: ${{ steps.detect.outputs.run_05 }}
+      run_06: ${{ steps.detect.outputs.run_06 }}
+      run_07: ${{ steps.detect.outputs.run_07 }}
+      run_08: ${{ steps.detect.outputs.run_08 }}
+      run_09: ${{ steps.detect.outputs.run_09 }}
+      run_10: ${{ steps.detect.outputs.run_10 }}
+      run_11: ${{ steps.detect.outputs.run_11 }}
+      run_12: ${{ steps.detect.outputs.run_12 }}
+      run_13: ${{ steps.detect.outputs.run_13 }}
+      run_14: ${{ steps.detect.outputs.run_14 }}
+      run_15: ${{ steps.detect.outputs.run_15 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Classify changes and decide phase applicability
+        id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # PRs classify their own changes with the base branch's logic when it exists, so a PR cannot
+          # weaken the path filter or the capability markers that decide which phases run for it.
+          detect="scripts/ci/lib/detect_state.py"
+          if [[ "$EVENT_NAME" == "pull_request" ]] && git cat-file -e "${BASE_SHA}:${detect}" 2>/dev/null; then
+            git show "${BASE_SHA}:${detect}" >"$RUNNER_TEMP/detect_state.py"
+            detect="$RUNNER_TEMP/detect_state.py"
+          fi
+          python3 -I "$detect"
+
+  phase-02-pr-hygiene:
+    name: Phase 2 / PR hygiene
+    needs: [phase-01-detect]
+    if: ${{ !failure() && !cancelled() && needs.phase-01-detect.outputs.run_02 == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check title, branch, Verification section and plan.md
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: scripts/ci/pr-hygiene.sh
+
+  phase-03-repo-guards:
+    name: Phase 3 / Repo guards (PII, secrets, workflows)
+    needs: [phase-01-detect]
+    if: ${{ !failure() && !cancelled() && needs.phase-01-detect.outputs.run_03 == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install pinned tools
+        run: |
+          python -m pip install --require-hashes -r scripts/ci/requirements.txt
+          scripts/ci/install-tools.sh gitleaks actionlint
+      - name: Secrets (gitleaks; diff on PR/push, full history otherwise)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+        run: |
+          case "$EVENT_NAME" in
+            pull_request) gitleaks git --redact --no-banner --log-opts="${BASE_SHA}..${HEAD_SHA}" . ;;
+            push)
+              if [[ -z "$BEFORE_SHA" || "$BEFORE_SHA" =~ ^0+$ ]]; then
+                gitleaks git --redact --no-banner .
+              else
+                gitleaks git --redact --no-banner --log-opts="${BEFORE_SHA}..${AFTER_SHA}" .
+              fi ;;
+            *) gitleaks git --redact --no-banner . ;;
+          esac
+      - name: PII
+        run: scripts/ci/pii-guard.sh
+      - name: Forbidden files
+        run: scripts/ci/forbidden-files.sh
+      - name: Workflow lint (actionlint)
+        run: actionlint
+      - name: Workflow integrity (section 5)
+        run: scripts/ci/workflow-guard.sh
+      - name: Compose memory budget and HA topology
+        run: scripts/ci/compose-budget.sh
+
+  phase-04-format:
+    name: Phase 4 / Format and style
+    needs: [phase-01-detect, phase-03-repo-guards]
+    if: ${{ !failure() && !cancelled() && needs.phase-01-detect.outputs.run_04 == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install pinned tools
+        run: |
+          python -m pip install --require-hashes -r scripts/ci/requirements.txt
+          scripts/ci/install-tools.sh bats promtool amtool
+      - name: Shell scripts (shellcheck)
+        run: find scripts -type f -name '*.sh' -print0 | xargs -0 --no-run-if-empty shellcheck
+      - name: CI script syntax (python)
+        run: python -m py_compile scripts/ci/lib/*.py
+      - name: CI script tests (bats)
+        run: bats scripts/ci/tests/
+      - name: Set up Java (when a Maven project exists)
+        if: ${{ hashFiles('pom.xml') != '' }}
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Run Spotless and Checkstyle
+        if: ${{ hashFiles('pom.xml') != '' }}
+        run: mvn -B -ntp spotless:check checkstyle:check
+      - name: Compose file validity
+        if: ${{ hashFiles('docker-compose.yml') != '' }}
+        run: |
+          cp .env.example .env
+          docker compose --profile '*' config -q
+      - name: Prometheus config and rules (promtool)
+        if: ${{ hashFiles('infra/prometheus/**') != '' }}
+        run: |
+          promtool check config infra/prometheus/prometheus.yml
+          shopt -s nullglob
+          rules=(infra/prometheus/*.rules.yml)
+          if (( ${#rules[@]} )); then promtool check rules "${rules[@]}"; fi
+      - name: Alertmanager config (amtool)
+        if: ${{ hashFiles('infra/alertmanager/**') != '' }}
+        run: amtool check-config infra/alertmanager/alertmanager.yml
+      - name: Grafana dashboards (valid JSON, unique UIDs)
+        if: ${{ hashFiles('infra/grafana/**/*.json') != '' }}
+        run: |
+          mapfile -t dashboards < <(find infra/grafana -type f -name '*.json')
+          for f in "${dashboards[@]}"; do jq empty "$f"; done
+          dupes="$(jq -r 'select(.uid != null) | .uid' "${dashboards[@]}" | sort | uniq -d)"
+          if [[ -n "$dupes" ]]; then echo "Duplicate Grafana UIDs: $dupes"; exit 1; fi
+
+  phase-05-build:
+    name: Phase 5 / Build and compile
+    needs: [phase-01-detect, phase-04-format]
+    if: ${{ !failure() && !cancelled() && needs.phase-01-detect.outputs.run_05 == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Compile and package (javac -Werror is configured in the parent POM)
+        run: mvn -B -ntp -DskipTests package
+      - name: Upload module jars
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: module-jars
+          path: modules/*/target/*.jar
+          if-no-files-found: error
+          retention-days: 7
+
+  phase-06-unit:
+    name: Phase 6 / Unit tests
+    needs: [phase-01-detect, phase-05-build]
+    if: ${{ !failure() && !cancelled() && needs.phase-01-detect.outputs.run_06 == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Unit tests (no Docker)
+        run: mvn -B -ntp test
+      - name: Redact test reports
+        if: ${{ always() }}
+        run: scripts/ci/redact-logs.sh modules
+      - name: Upload JaCoCo unit execution data
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: jacoco-unit
+          path: modules/*/target/jacoco.exec
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload test reports
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unit-test-reports
+          path: modules/*/target/surefire-reports/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  phase-07-integration:
+    name: Phase 7 / Integration tests
+    needs: [phase-01-detect, phase-06-unit]
+    if: ${{ !failure() && !cancelled() && needs.phase-01-detect.outputs.run_07 == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Integration tests (Testcontainers)
+        run: mvn -B -ntp verify -Pintegration
+      - name: Redact test reports
+        if: ${{ always() }}
+        run: scripts/ci/redact-logs.sh modules
+      - name: Upload JaCoCo integration execution data
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: jacoco-integration
+          path: modules/*/target/jacoco-it.exec
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload test reports
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: integration-test-reports
+          path: modules/*/target/failsafe-reports/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  phase-08-contract:
+    name: Phase 8 / Contract / OpenAPI and Avro schema check
+    needs: [phase-01-detect, phase-05-build]
+    if: ${{ !failure() && !cancelled() && needs.phase-01-detect.outputs.run_08 == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Avro compatibility matrix and OpenAPI generation
+        run: mvn -B -ntp verify -Pcontracts
+      - name: OpenAPI parity (generated vs contracts/openapi.yaml, error catalogue vs api.md)
+        run: scripts/ci/openapi-parity.sh
+
+  phase-09-static-analysis:
+    name: Phase 9 / Static analysis (SpotBugs + FindSecBugs)
+    needs: [phase-01-detect, phase-05-build]
+    if: ${{ !failure() && !cancelled() && needs.phase-01-detect.outputs.run_09 == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: SpotBugs (threshold Medium) + FindSecBugs (all security patterns)
+        run: mvn -B -ntp compile spotbugs:check
+
+  phase-10-codeql:
+    name: Phase 10 / CodeQL (SAST)
+    needs: [phase-01-detect, phase-05-build]
+    if: ${{ !failure() && !cancelled() && needs.phase-01-detect.outputs.run_10 == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select languages
+        id: lang
+        run: |
+          if [[ -f pom.xml ]]; then echo "list=actions,java-kotlin" >>"$GITHUB_OUTPUT"; else echo "list=actions" >>"$GITHUB_OUTPUT"; fi
+      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          languages: ${{ steps.lang.outputs.list }}
+          build-mode: none
+          queries: security-extended
+      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          output: codeql-sarif
+      - name: Fail on error/warning findings
+        run: |
+          count="$(jq -s '[.[].runs[].results[]? | select((.level // "warning") == "error" or (.level // "warning") == "warning")] | length' codeql-sarif/*.sarif)"
+          echo "CodeQL error/warning findings: $count"
+          test "$count" -eq 0
+
+  phase-11-dependencies:
+    name: Phase 11 / Dependency vulnerabilities
+    needs: [phase-01-detect, phase-05-build]
+    if: ${{ !failure() && !cancelled() && needs.phase-01-detect.outputs.run_11 == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Dependency review (PR diff)
+        if: ${{ github.event_name == 'pull_request' }}
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+          deny-licenses: GPL-2.0-only, GPL-2.0-or-later, GPL-3.0-only, GPL-3.0-or-later, AGPL-3.0-only, AGPL-3.0-or-later
+          comment-summary-in-pr: never
+      - name: Install trivy
+        if: ${{ hashFiles('pom.xml') != '' }}
+        run: scripts/ci/install-tools.sh trivy
+      - name: Maven dependency tree (vulnerabilities with a fix, GPL/AGPL licenses)
+        if: ${{ hashFiles('pom.xml') != '' }}
+        run: |
+          ignore=()
+          if [[ -f .trivyignore.yaml ]]; then ignore=(--ignorefile .trivyignore.yaml); fi
+          trivy fs --scanners vuln,license --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "${ignore[@]}" .
+
+  phase-12-container:
+    name: Phase 12 / Container build and image scan
+    needs: [phase-01-detect, phase-05-build]
+    if: ${{ !failure() && !cancelled() && needs.phase-01-detect.outputs.run_12 == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: module-jars
+          path: modules
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Install trivy
+        run: scripts/ci/install-tools.sh trivy
+      - name: Build, verify and scan module images
+        run: |
+          mapfile -t dockerfiles < <(find modules infra -mindepth 2 -maxdepth 2 -name Dockerfile 2>/dev/null | sort)
+          if (( ${#dockerfiles[@]} == 0 )); then echo "No module or infra Dockerfiles found"; exit 1; fi
+          ignore=()
+          if [[ -f .trivyignore.yaml ]]; then ignore=(--ignorefile .trivyignore.yaml); fi
+          images=()
+          for df in "${dockerfiles[@]}"; do
+            module="$(basename "$(dirname "$df")")"
+            image="cdc-lab/${module}:${CDC_IMAGE_TAG}"
+            unpinned="$(grep -E '^\s*FROM\s' "$df" | grep -vE '@sha256:[0-9a-f]{64}' || true)"
+            if [[ -n "$unpinned" ]]; then
+              echo "$df: every FROM must pin its base image by digest: $unpinned"; exit 1
+            fi
+            docker buildx build --load -t "$image" "$(dirname "$df")"
+            user="$(docker image inspect -f '{{.Config.User}}' "$image")"
+            if [[ -z "$user" || "$user" == "root" || "$user" == "0" || "$user" == 0:* ]]; then
+              echo "$image must run as a non-root user (Config.User='$user')"; exit 1
+            fi
+            trivy image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "${ignore[@]}" "$image"
+            images+=("$image")
+          done
+          docker save -o module-images.tar "${images[@]}"
+      - name: Upload module images
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: module-images
+          path: module-images.tar
+          if-no-files-found: error
+          retention-days: 7
+
+  phase-13-coverage:
+    name: Phase 13 / Coverage gate
+    needs: [phase-01-detect, phase-07-integration]
+    if: ${{ !failure() && !cancelled() && needs.phase-01-detect.outputs.run_13 == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: jacoco-unit
+          path: modules
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: jacoco-integration
+          path: modules
+      - name: Merge unit + integration coverage and enforce >= 80% line and branch per module
+        run: mvn -B -ntp -Pcoverage-gate compile jacoco:merge jacoco:check
+
+  phase-14-smoke:
+    name: Phase 14 / Smoke test
+    needs: [phase-01-detect, phase-12-container]
+    if: ${{ !failure() && !cancelled() && needs.phase-01-detect.outputs.run_14 == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download images built and scanned by Phase 12
+        if: ${{ hashFiles('modules/*/Dockerfile', 'infra/*/Dockerfile') != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: module-images
+      - name: Load images and synthetic environment
+        run: |
+          if [[ -f module-images.tar ]]; then docker load -i module-images.tar; fi
+          cp .env.example .env
+      - name: Smoke test against the full HA stack (testing.md section 6)
+        run: scripts/ci/smoke.sh
+      - name: Collect and redact compose logs
+        if: ${{ always() }}
+        run: |
+          mkdir -p ci-logs
+          docker compose logs --no-color >ci-logs/compose.log 2>&1 || true
+          docker stats --no-stream >ci-logs/docker-stats.txt 2>&1 || true
+          scripts/ci/redact-logs.sh ci-logs
+      - name: Upload logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-logs
+          path: ci-logs/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Tear down
+        if: ${{ always() }}
+        run: docker compose --profile '*' down -v --remove-orphans || true
+
+  phase-15-performance:
+    name: Phase 15 / Performance test
+    needs: [phase-01-detect, phase-14-smoke]
+    if: ${{ !failure() && !cancelled() && needs.phase-01-detect.outputs.run_15 == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download images built and scanned by Phase 12
+        if: ${{ hashFiles('modules/*/Dockerfile', 'infra/*/Dockerfile') != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: module-images
+      - name: Start full stack plus load generator
+        run: |
+          if [[ -f module-images.tar ]]; then docker load -i module-images.tar; fi
+          cp .env.example .env
+          docker compose up -d --wait
+          docker compose --profile load up -d traffic-generator
+      - name: Baseline + 5x flash-sale burst (testing.md section 7)
+        run: scripts/experiments/perf-flash-sale.sh
+      - name: Collect and redact compose logs
+        if: ${{ always() }}
+        run: |
+          mkdir -p ci-logs
+          docker compose --profile '*' logs --no-color >ci-logs/compose.log 2>&1 || true
+          docker stats --no-stream >ci-logs/docker-stats.txt 2>&1 || true
+          scripts/ci/redact-logs.sh ci-logs
+      - name: Upload logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: performance-logs
+          path: ci-logs/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Tear down
+        if: ${{ always() }}
+        run: docker compose --profile '*' down -v --remove-orphans || true
+
+  phase-16-ci-gate:
+    name: Phase 16 / CI gate
+    needs:
+      - phase-01-detect
+      - phase-02-pr-hygiene
+      - phase-03-repo-guards
+      - phase-04-format
+      - phase-05-build
+      - phase-06-unit
+      - phase-07-integration
+      - phase-08-contract
+      - phase-09-static-analysis
+      - phase-10-codeql
+      - phase-11-dependencies
+      - phase-12-container
+      - phase-13-coverage
+      - phase-14-smoke
+      - phase-15-performance
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Evaluate gate (PRs use the base branch's gate logic when it exists)
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          APPLICABILITY: ${{ needs.phase-01-detect.outputs.applicability }}
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          gate="scripts/ci/lib/ci_gate.py"
+          if [[ "$EVENT_NAME" == "pull_request" ]] && git cat-file -e "${BASE_SHA}:${gate}" 2>/dev/null; then
+            git show "${BASE_SHA}:${gate}" >"$RUNNER_TEMP/ci_gate.py"
+            gate="$RUNNER_TEMP/ci_gate.py"
+          fi
+          python3 -I "$gate"
+
+  nightly-experiments:
+    name: Nightly failure experiments
+    needs: [phase-01-detect, phase-12-container]
+    if: ${{ github.event_name == 'schedule' && !failure() && !cancelled() && needs.phase-01-detect.outputs.run_14 == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download images built and scanned by Phase 12
+        if: ${{ hashFiles('modules/*/Dockerfile', 'infra/*/Dockerfile') != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: module-images
+      - name: Start full stack plus load generator
+        run: |
+          if [[ -f module-images.tar ]]; then docker load -i module-images.tar; fi
+          cp .env.example .env
+          docker compose up -d --wait
+          docker compose --profile load up -d traffic-generator
+      - name: Run the 5 controlled failure experiments (testing.md section 8)
+        run: |
+          # Experiments land one milestone at a time (plan.md M13-M15); each runs nightly from the day it exists.
+          missing=()
+          for experiment in connector-outage sink-outage worker-crash incremental-snapshot schema-evolution; do
+            script="scripts/experiments/${experiment}.sh"
+            if [[ ! -f "$script" ]]; then missing+=("$experiment"); continue; fi
+            echo "::group::${experiment}"
+            "$script"
+            echo "::endgroup::"
+          done
+          if (( ${#missing[@]} )); then
+            echo "Not yet implemented (see plan.md): ${missing[*]}" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Open ci-nightly-failure issue
+        if: ${{ failure() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh label create ci-nightly-failure --color B60205 --description "Nightly CI run failed; blocks release tags" --force
+          gh issue create --label ci-nightly-failure \
+            --title "Nightly CI failure: $(date -u +%Y-%m-%d)" \
+            --body "The nightly failure-experiment run failed: ${RUN_URL}. An open issue with this label blocks release tags (branching.md section 5)."
+      - name: Tear down
+        if: ${{ always() }}
+        run: docker compose --profile '*' down -v --remove-orphans || true
