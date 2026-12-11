@@ -160,6 +160,12 @@ Every phase job declares `timeout-minutes` and least-privilege `permissions:` (d
 - gitleaks false positives: a `[[allowlists]]` entry in `.gitleaks.toml` with a `description` explaining why the match is not a secret, scoped by a regex on the match (never a whole-file or whole-path allowlist).
 - PII-guard false positives: the inline marker `pii-guard: allow` plus a reason on the same line; every use is printed in the Phase 3 log.
 
+### 5.5 Required-Check Trust (repository settings, owner-managed)
+A pull request's workflow run uses the PR's own `ci.yml`, so the name `Phase 16 / CI gate` alone proves nothing. The `main` ruleset therefore MUST:
+- require the status check `Phase 16 / CI gate` **with its source set to the GitHub Actions app**;
+- require **review from Code Owners**; [.github/CODEOWNERS](CODEOWNERS) owns `.github/`, `scripts/ci/`, `.gitleaks.toml`, [AGENTS.md](../AGENTS.md) and [branching.md](../branching.md), so no change to the gate, its scripts or these rules merges without the owner's approval;
+- allow squash merges only, require linear history, and block force pushes and deletion.
+
 ---
 
 ## 6. Nightly Extended Run
