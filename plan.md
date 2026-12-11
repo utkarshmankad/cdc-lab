@@ -48,7 +48,7 @@ M04 and M07 depend only on M03, so they may proceed in parallel. M10 needs both 
 ## Stage 1 — Foundation
 
 ### M00 — Repository and CI bootstrap
-- **Status:** DONE (PR # recorded by the follow-up commit after the PR is opened, per [branching.md §4.1](branching.md))
+- **Status:** DONE (PR #1)
 - **Depends on:** —
 - **Branch:** `feat/m00-ci-bootstrap`
 - **Sub-milestones:**
