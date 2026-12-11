@@ -123,11 +123,12 @@ Registers a new Debezium PostgreSQL source in `control_plane` DB and deploys the
     "public.cdc_heartbeat",
     "public.debezium_signal"
   ],
-  "status": "RUNNING",
+  "status": "UNASSIGNED",
   "createdAt": "2026-12-11T09:30:00Z",
-  "updatedAt": "2026-12-11T09:30:01Z"
+  "updatedAt": "2026-12-11T09:30:00Z"
 }
 ```
+- **Status semantics:** `status` mirrors the Kafka Connect connector state observed when the response is built (`UNASSIGNED` → `RUNNING` / `PAUSED` / `FAILED`; `DELETED` after §3.8). A newly created connector is normally still `UNASSIGNED` when `201` is returned; clients poll `GET /api/v1/sources/{sourceId}` until `RUNNING`. The API never reports `RUNNING` before Connect does.
 - **Failure Modes:**
   - `400 Bad Request` (`VALIDATION_ERROR` or `MISSING_IDEMPOTENCY_KEY`) — invalid port, empty `tableIncludeList`, or missing `Idempotency-Key`.
   - `401 Unauthorized` (`UNAUTHORIZED`) / `403 Forbidden` (`FORBIDDEN`).

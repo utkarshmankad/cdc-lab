@@ -50,7 +50,7 @@ Among Snowflake, Apache Iceberg, and Amazon Athena:
    - Consumes Avro events across the 4 retail topics and heartbeat topic, committing Kafka offsets only after durable Iceberg snapshot commit.
    - **Medallion Lakehouse Layout (Parquet on MinIO S3):**
      - **Bronze Layer (`retail_bronze.*`):** Append-only raw CDC event tables (`before_json`, `after_json`, `source_op`, `source_lsn`, `source_ts_ms`, `is_snapshot`, Kafka coordinates, `ingest_ts`; full schema in [database.md §3.1](database.md)). Upstream at-least-once duplicate deliveries are permitted in Bronze.
-     - **Silver Layer (`retail_silver.products`, `orders`, `order_items`, `price_changes`):** Deduplicated columnar Iceberg v2 tables updated idempotently by Primary Key with **LSN guard** so replays and duplicates leave Silver state unchanged.
+     - **Silver Layer (`retail_silver.products`, `orders`, `order_items`, `price_changes`, plus the operational `retail_silver.cdc_heartbeat`, which drives heartbeat-staleness freshness):** Deduplicated columnar Iceberg v2 tables updated idempotently by Primary Key with **LSN guard** so replays and duplicates leave Silver state unchanged.
    - **Incremental Snapshot Precedence:**
      - Silver deduplication/LSN guard ensures incremental snapshot reads (`op = 'r'`) NEVER overwrite newer live streaming writes (`c`, `u`, `d`) already committed at a higher `source_lsn` / newer event order.
    - **Delete Semantics:**
@@ -145,7 +145,7 @@ All services run in Docker Compose on macOS (24 GB host, Colima VM) with hard co
 - **Production Hardening Baseline:** While local development runs inside an isolated Docker Compose bridge (`cdc-net`) with an optional `tls` profile, any production deployment of this solution MUST support the full Production Hardening Baseline defined in [security.md](security.md) (TLS 1.3 / mTLS and SASL/SCRAM-SHA-512 across ZooKeeper, Kafka, Kafka Connect, Schema Registry, PostgreSQL, and MinIO, external OIDC IdP, and KMS-managed secrets).
 
 ### 5.3 CI/CD Quality & Security Gates (16 Phases)
-Every pull request and `main` branch build must pass a **16-phase CI/CD pipeline**:
+Every pull request and `main` branch build must pass a **16-phase CI/CD pipeline**, implemented as GitHub Actions jobs named `Phase <N> / <name>` in `.github/workflows/ci.yml` per [.github/ci-cd-rules.md §4.3](.github/ci-cd-rules.md):
 1. Detect project state
 2. PR hygiene
 3. Repo guards (PII, secrets, workflows)
@@ -154,7 +154,7 @@ Every pull request and `main` branch build must pass a **16-phase CI/CD pipeline
 6. Unit tests
 7. Integration tests
 8. Contract / OpenAPI and Avro schema check
-9. Static analysis (SpotBugs at threshold `Medium` + every FindSecBugs security pattern at any rank)
+9. Static analysis (SpotBugs + FindSecBugs) — threshold `Medium`, with every FindSecBugs security pattern enforced at any rank
 10. CodeQL (SAST)
 11. Dependency vulnerabilities
 12. Container build and image scan
@@ -167,7 +167,7 @@ Every pull request and `main` branch build must pass a **16-phase CI/CD pipeline
 
 ## 6. Acceptance Criteria
 1. `docker compose up -d` starts all 22 core containers cleanly on Colima with sum of `mem_limit` ≤ 8,192 MiB and `docker stats` staying within budget.
-2. Insert/update/delete operations on `products`, `orders`, `order_items`, and `price_changes` stream via Debezium → 3-broker Kafka (Avro) → `cdc-sink` → Apache Iceberg (`retail_bronze` & `retail_silver` on MinIO) within normal SLO (< 5s locally).
+2. Insert/update/delete operations on `products`, `orders`, `order_items`, and `price_changes` stream via Debezium → 3-broker Kafka (Avro) → `cdc-sink` → Apache Iceberg (`retail_bronze` & `retail_silver` on MinIO) with steady-state `p95` end-to-end freshness **< 10 s** (Performance test, [testing.md §7.2](testing.md)); a single change on a freshly started stack is visible in Bronze and Silver within **30 s** (Smoke test, [testing.md §6](testing.md)). The **5-minute (300 s)** `p95` is the alerting SLO, not the expected latency.
 3. Duplicate Kafka deliveries and offset replays leave `retail_silver` tables unchanged; incremental snapshot reads never overwrite newer live streaming writes; poison pills route to `cdc.dlq` without halting partitions.
 4. Control-Plane API enforces OAuth2 JWT auth, `Idempotency-Key` semantics, cursor pagination, and uniform `{errorCode, message, logs, logsDump}` errors on all `4xx`/`5xx` responses.
 5. All 3 Prometheus/Alertmanager alert rules trigger under induced faults and resolve upon recovery, visualized in Grafana dashboards.

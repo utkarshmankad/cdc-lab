@@ -176,6 +176,8 @@ Append-only raw CDC event tables (`products_raw`, `orders_raw`, `order_items_raw
 ### 3.2 Silver Layer (`retail_silver`)
 Deduplicated, current-state columnar tables using Iceberg v2 `merge-on-read` (`write.delete.mode=merge-on-read`, `write.update.mode=merge-on-read`) with **no foreign-key constraints** to tolerate cross-topic arrival skew.
 
+**Key type rule:** every source `UUID` column (primary and reference keys) is stored in Iceberg as `STRING` holding the canonical lowercase 36-character UUID text. Debezium already emits PostgreSQL `uuid` as an Avro `string` (semantic type `io.debezium.data.Uuid`), and `STRING` keeps identifier fields, partition transforms, and DuckDB verification queries consistent without type conversion.
+
 #### Common CDC Guard & Soft-Delete Columns (present on all Silver tables)
 | Column | Iceberg Type | Purpose |
 |---|---|---|
@@ -188,13 +190,13 @@ Deduplicated, current-state columnar tables using Iceberg v2 `merge-on-read` (`w
 | `silver_updated_at` | `TIMESTAMPTZ NOT NULL` | Sink commit timestamp |
 
 #### Silver Table Schemas & Identifier Fields
-1. **`retail_silver.products`** — Identifier field (PK): `product_id` (`UUID`/`STRING`), Partition: `bucket(4, product_id)`
+1. **`retail_silver.products`** — Identifier field (PK): `product_id` (`STRING`), Partition: `bucket(4, product_id)`
    - Domain columns: `product_id`, `sku`, `name`, `description`, `price_cents`, `currency`, `stock_qty`, `is_active`, `created_at`, `updated_at` (+ nullable `category STRING` added during Schema Evolution Experiment #3) + CDC guard columns.
-2. **`retail_silver.orders`** — Identifier field (PK): `order_id`, Partition: `days(created_at)`
+2. **`retail_silver.orders`** — Identifier field (PK): `order_id` (`STRING`), Partition: `days(created_at)`
    - Domain columns: `order_id`, `customer_ref`, `status`, `total_cents`, `currency`, `created_at`, `updated_at` + CDC guard columns.
-3. **`retail_silver.order_items`** — Identifier field (PK): `order_item_id`, Partition: `bucket(8, order_id)`
+3. **`retail_silver.order_items`** — Identifier field (PK): `order_item_id` (`STRING`), Partition: `bucket(8, order_id)`
    - Domain columns: `order_item_id`, `order_id`, `product_id`, `quantity`, `unit_price_cents`, `created_at`, `updated_at` + CDC guard columns.
-4. **`retail_silver.price_changes`** — Identifier field (PK): `price_change_id`, Partition: `days(changed_at)`
+4. **`retail_silver.price_changes`** — Identifier field (PK): `price_change_id` (`STRING`), Partition: `days(changed_at)`
    - Domain columns: `price_change_id`, `product_id`, `old_price_cents`, `new_price_cents`, `reason`, `changed_by`, `changed_at` + CDC guard columns.
 5. **`retail_silver.cdc_heartbeat`** — Identifier field (PK): `id` (`INT`), Unpartitioned
    - Domain columns: `id`, `ts`, `seq` + CDC guard columns.

@@ -6,7 +6,7 @@
   1. GitHub remote `origin` with `main` as default branch, and "Automatically delete head branches" enabled.
   2. `.gitignore` (per [AGENTS.md §5.4](AGENTS.md)), `.env.example` (synthetic values only), and `LICENSE`.
   3. `plan.md` with milestones M00…MNN.
-  4. The full 16-job workflow plus scripts for Phases 1, 2, 3, and 16 (`detect-state.sh`, `pr-hygiene.sh`, repo guards, `ci-gate.sh` + `bats` tests). Phases 5–9 and 12–15 report `not-applicable` with a capability-marker reason (`no-maven-project`, `no-compose-stack`, …) until the milestone that creates their subject, per [.github/ci-cd-rules.md §3.2](.github/ci-cd-rules.md).
+  4. `.github/workflows/ci.yml` with all **16 phase jobs** per [.github/ci-cd-rules.md §4.3](.github/ci-cd-rules.md), plus the scripts Phases 1, 2, 3, and 16 need (`detect-state.sh`, `pr-hygiene.sh`, repo guards, `ci-gate.sh` + `bats` tests). Phases 5–9 and 12–15 report `not-applicable` with a capability-marker reason (`no-maven-project`, `no-compose-stack`, …) until the milestone that creates their subject, per [.github/ci-cd-rules.md §3.2](.github/ci-cd-rules.md).
   5. Branch protection on `main` requiring `Phase 16 / CI gate`, enabled only after that check has run green at least once.
 - This policy is fully in force from the moment step 5 completes. M01 and every later change go through §2–§4 without exception.
 - **Bootstrap exception (pre-M00 commits):** The initial documentation-only commits (specifications, runbooks, and this policy) were committed directly to `main` before any remote or CI existed.
