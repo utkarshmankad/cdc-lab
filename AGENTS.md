@@ -4,12 +4,15 @@
 This file defines the mandatory operational rules and engineering guardrails for any AI coding or automation agent working on `cdc-lab`.
 
 Before designing, modifying, or reviewing any code or configuration, agents MUST read and adhere to the canonical project specifications:
-1. [specs.md](file:///Users/utkarshmankad/Codes/cdc-lab/specs.md) — Functional, HA, lakehouse, failure experiment, memory, and CI requirements.
-2. [architecture.md](file:///Users/utkarshmankad/Codes/cdc-lab/architecture.md) — System topology, Java 21 / Maven stack, Iceberg write path, and JVM memory tuning.
-3. [database.md](file:///Users/utkarshmankad/Codes/cdc-lab/database.md) — Source Postgres 16, Iceberg Bronze/Silver, and Control-Plane Postgres 16 schemas.
-4. [api.md](file:///Users/utkarshmankad/Codes/cdc-lab/api.md) — Control-Plane REST endpoints, OAuth2, `Idempotency-Key`, cursor pagination, and error envelope.
-5. [design.md](file:///Users/utkarshmankad/Codes/cdc-lab/design.md) — Grafana dashboards, PromQL queries, and Alertmanager thresholds.
-6. Security Specification (`security.md`), CI/CD Gate Rules (`.github/ci-cd-rules.md`), and [plan.md](file:///Users/utkarshmankad/Codes/cdc-lab/plan.md).
+1. [specs.md](specs.md) — Functional, HA, lakehouse, failure experiment, memory, and CI requirements.
+2. [architecture.md](architecture.md) — System topology, Java 21 / Maven stack, Iceberg write path, and JVM memory tuning.
+3. [database.md](database.md) — Source Postgres 16, Iceberg Bronze/Silver, and Control-Plane Postgres 16 schemas.
+4. [api.md](api.md) — Control-Plane REST endpoints, OAuth2, `Idempotency-Key`, cursor pagination, and error envelope.
+5. [design.md](design.md) — Grafana dashboards, PromQL queries, and Alertmanager thresholds.
+6. [security.md](security.md) — POC vs. Production Hardening Baseline, RBAC, and data-flow guardrails.
+7. [.github/ci-cd-rules.md](.github/ci-cd-rules.md) — 16-phase CI/CD gate rules and path-filter applicability.
+8. [branching.md](branching.md) — Trunk-Based Development, branch naming, squash-merge, and branch cleanup policy.
+9. [plan.md](plan.md) — Milestone backlog and status.
 
 If a conflict or ambiguity is discovered between code and these specifications, **stop and surface it** or propose a spec update first—never silently diverge from the specification.
 
@@ -19,7 +22,10 @@ If a conflict or ambiguity is discovered between code and these specifications, 
 1. **One Milestone Per Run:** Read `plan.md` and select the **single highest-priority `PENDING` milestone** whose dependencies are all `DONE`. Never combine multiple milestones into one run.
 2. **Vertical Feature Completeness:** Each milestone must deliver a complete, runnable, tested feature (code + Flyway/Iceberg migrations + unit/integration tests + metrics/configs where applicable). Stubs, `TODO` placeholders, or unverified code are forbidden.
 3. **Pre-Completion Verification:** Run all applicable local checks (formatting, build, unit tests, integration tests, SpotBugs/FindSecBugs, coverage ≥ 80%, OpenAPI/Avro contract checks) before marking a milestone `DONE`.
-4. **Plan & Git Updates:** Update the milestone status in `plan.md` only after verification passes, commit with a Conventional Commit message (`feat:`, `fix:`, `ci:`, `docs:`, `test:`), and leave a clean working tree.
+4. **Branch Per Milestone (Trunk-Based):** Before any change, create one short-lived branch from the latest `origin/main` named per [branching.md](branching.md) (`feat/m<NN>-<slug>` for milestones). Never commit directly to `main`.
+5. **Plan & Git Updates:** After verification passes, set the milestone to `DONE` in `plan.md` **within the same branch/PR** (PR number + verification summary; never the merge SHA), commit with a Conventional Commit message (`feat(mNN):`, `fix:`, `test:`, `refactor:`, `docs:`, `ci:`, `chore:`), and leave a clean working tree.
+6. **Open PR, Then Stop:** Rebase on `origin/main`, push with `--force-with-lease` (own branch only), open the PR, and wait for the Phase 16 `CI gate` to pass. Agents MUST NOT merge their own PR unless the repository owner explicitly grants merge authority for that run.
+7. **Branch Cleanup:** After the PR is merged, confirm `MERGED` state, then delete the branch remotely and locally (`git branch -D`, since squash merges are not detected by `-d`) and `git fetch --prune`. Leave zero stale branches.
 
 ---
 

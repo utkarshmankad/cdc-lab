@@ -51,15 +51,16 @@ flowchart LR
 
 | Document | Purpose |
 |---|---|
-| [specs.md](file:///Users/utkarshmankad/Codes/cdc-lab/specs.md) | Core functional/non-functional specifications, 22-container 7,296 MiB memory budget, and 16-phase CI requirement |
-| [architecture.md](file:///Users/utkarshmankad/Codes/cdc-lab/architecture.md) | System planes, Maven module layout, Iceberg LSN-guard write path, and JVM memory tuning |
-| [database.md](file:///Users/utkarshmankad/Codes/cdc-lab/database.md) | PostgreSQL 16 retail ERD, Apache Iceberg Bronze/Silver schemas, and Control-Plane Flyway ERD |
-| [api.md](file:///Users/utkarshmankad/Codes/cdc-lab/api.md) | REST API contracts, `Idempotency-Key`, cursor pagination, and uniform `{errorCode, message, logs, logsDump}` errors |
-| [design.md](file:///Users/utkarshmankad/Codes/cdc-lab/design.md) | 3 Grafana dashboards, PromQL queries, thresholds, and alert visualizations |
-| [security.md](file:///Users/utkarshmankad/Codes/cdc-lab/security.md) | POC vs. Production Hardening Baseline, RBAC client profiles, least-privilege DB/S3 accounts, and data-flow guardrails |
-| [testing.md](file:///Users/utkarshmankad/Codes/cdc-lab/testing.md) | Unit, Testcontainers, contract, JaCoCo 80% coverage, smoke, and 5x flash-sale burst performance test plan |
-| [debugging.md](file:///Users/utkarshmankad/Codes/cdc-lab/debugging.md) | "Diagnose Before Mutating" rules, 6-step triage checklist, Tentative RCA template, and outage runbooks |
-| [AGENTS.md](file:///Users/utkarshmankad/Codes/cdc-lab/AGENTS.md) | AI SDLC agent execution rules and architectural/security guardrails |
+| [specs.md](specs.md) | Core functional/non-functional specifications, 22-container 7,296 MiB memory budget, and 16-phase CI requirement |
+| [architecture.md](architecture.md) | System planes, Maven module layout, Iceberg LSN-guard write path, and JVM memory tuning |
+| [database.md](database.md) | PostgreSQL 16 retail ERD, Apache Iceberg Bronze/Silver schemas, and Control-Plane Flyway ERD |
+| [api.md](api.md) | REST API contracts, `Idempotency-Key`, cursor pagination, and uniform `{errorCode, message, logs, logsDump}` errors |
+| [design.md](design.md) | 3 Grafana dashboards, PromQL queries, thresholds, and alert visualizations |
+| [security.md](security.md) | POC vs. Production Hardening Baseline, RBAC client profiles, least-privilege DB/S3 accounts, and data-flow guardrails |
+| [testing.md](testing.md) | Unit, Testcontainers, contract, JaCoCo 80% coverage, smoke, and 5x flash-sale burst performance test plan |
+| [debugging.md](debugging.md) | "Diagnose Before Mutating" rules, 6-step triage checklist, Tentative RCA template, and outage runbooks |
+| [branching.md](branching.md) | Trunk-Based Development policy: short-lived branches, squash-merge, Phase 16 required check, and branch cleanup |
+| [AGENTS.md](AGENTS.md) | AI SDLC agent execution rules and architectural/security guardrails |
 
 ---
 
@@ -115,7 +116,7 @@ curl -X POST http://localhost:8080/api/v1/sources \
 ---
 
 ## 5. Controlled Failure Experiments & Performance Test
-Run automated experiments from `scripts/experiments/` (see [testing.md](file:///Users/utkarshmankad/Codes/cdc-lab/testing.md) for pass/fail criteria):
+Run automated experiments from `scripts/experiments/` (see [testing.md](testing.md) for pass/fail criteria):
 1. `connector-outage.sh` — Pause/break source connectivity, verify `CdcConnectorDown` & WAL growth, recover cleanly.
 2. `worker-crash.sh` — `docker kill connect-1`, verify 3-worker Connect rebalance onto `connect-2`/`connect-3`.
 3. `schema-evolution.sh` — Verify `BACKWARD`/`FORWARD`/`FULL`/`NONE`/`*_TRANSITIVE` modes + Iceberg expand-and-contract DDL.
@@ -128,4 +129,4 @@ Run automated experiments from `scripts/experiments/` (see [testing.md](file:///
 ## 6. CI/CD & POC Disclaimer
 All PRs are gated by a **16-phase CI/CD pipeline** covering repo hygiene, style, Java 21 compile, unit tests, Testcontainers integration tests, OpenAPI/Avro contracts, SpotBugs + FindSecBugs, CodeQL, dependency & container scans, 80% JaCoCo coverage, smoke tests, and 5x flash-sale performance validation.
 
-> **Note:** `cdc-lab` is a local Proof-of-Concept (POC). Before deploying to production, apply the **Production Hardening Baseline** described in [security.md](file:///Users/utkarshmankad/Codes/cdc-lab/security.md).
+> **Note:** `cdc-lab` is a local Proof-of-Concept (POC). Before deploying to production, apply the **Production Hardening Baseline** described in [security.md](security.md).
