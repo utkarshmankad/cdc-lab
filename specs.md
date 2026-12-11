@@ -3,7 +3,7 @@
 ## 1. Overview & Purpose
 `cdc-lab` is a local, high-availability Change Data Capture (CDC) experimentation platform. It streams row-level changes from a PostgreSQL 16 retail source database through Debezium (`pgoutput`) on a fault-tolerant 3-worker Kafka Connect cluster, a 3-node ZooKeeper + 3-broker Apache Kafka cluster, and Confluent Schema Registry (Avro), into a Java 21 sink service that writes idempotently into an **Apache Iceberg** columnar data lakehouse backed by MinIO (S3) and an Iceberg REST Catalog.
 
-On top of the pipeline, a Spring Boot 3 Control-Plane API (with its own dedicated PostgreSQL 16 database) provides self-service connector lifecycle management (register, pause, resume, incremental re-snapshot) secured by OAuth2 client-credentials (JWT). Prometheus, Alertmanager, and Grafana provide end-to-end observability and alerting. The entire stack runs in Docker Compose on a 24 GB Mac (Colima) within a strict **≤ 8 GiB (8,192 MiB)** total container memory budget.
+On top of the pipeline, a Spring Boot 4 Control-Plane API (with its own dedicated PostgreSQL 16 database) provides self-service connector lifecycle management (register, pause, resume, incremental re-snapshot) secured by OAuth2 client-credentials (JWT). Prometheus, Alertmanager, and Grafana provide end-to-end observability and alerting. The entire stack runs in Docker Compose on a 24 GB Mac (Colima) within a strict **≤ 8 GiB (8,192 MiB)** total container memory budget.
 
 ---
 
@@ -69,7 +69,7 @@ Among Snowflake, Apache Iceberg, and Amazon Athena:
    - Standalone PostgreSQL 16 instance dedicated exclusively to `control-plane-api` (and optionally backing the Iceberg REST Catalog metadata via separate database/schema).
    - Managed via **Flyway** migrations (registered sources, idempotency keys, snapshot requests, audit trail, experiment runs).
 
-5. **Spring Boot 3 Control-Plane API (`control-plane-api`, Java 21)**
+5. **Spring Boot 4 Control-Plane API (`control-plane-api`, Java 21)**
    - **Authentication:** OAuth2 Resource Server validating RS256 JWTs (client-credentials grant) via JWKS from a lightweight local OIDC/JWT container (`mock-oauth2-server`).
    - **Source Lifecycle Operations:** Register source connectors, list/inspect sources, pause, resume, trigger incremental re-snapshot (via `debezium_signal`), inspect connector/worker health, view DLQ/audit/experiment summaries.
    - **Idempotency:** All mutating endpoints (`POST`, `PUT`, `PATCH`, `DELETE`) require an `Idempotency-Key` header (Request ID). Same key + same payload replays the original response; same key + different payload returns `409 Conflict`; concurrent in-flight requests return `409 Conflict`.
@@ -125,7 +125,7 @@ All services run in Docker Compose on macOS (24 GB host, Colima VM) with hard co
 | `minio` (S3 lakehouse object store) | 1 | 256 MiB | 256 |
 | `iceberg-rest` (Iceberg REST Catalog) | 1 | 256 MiB | 256 |
 | `cdc-sink` (Java 21 + Iceberg SDK) | 1 | 512 MiB | 512 |
-| `control-plane-api` (Spring Boot 3, Java 21) | 1 | 384 MiB | 384 |
+| `control-plane-api` (Spring Boot 4, Java 21) | 1 | 384 MiB | 384 |
 | `oauth2-server` (`mock-oauth2-server`) | 1 | 192 MiB | 192 |
 | `prometheus` | 1 | 384 MiB | 384 |
 | `alertmanager` | 1 | 128 MiB | 128 |

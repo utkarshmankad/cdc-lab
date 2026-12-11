@@ -96,7 +96,7 @@ All dashboards are provisioned automatically as code via Grafana provisioning (`
 
 ### Layout Grid
 
-#### Row 1 — Spring Boot 3 Control-Plane API & Security (`y=0, h=7`)
+#### Row 1 — Spring Boot 4 Control-Plane API & Security (`y=0, h=7`)
 | Panel | Type | Metric / PromQL | Visual Details |
 |---|---|---|---|
 | **API Request Rate by Route & Status** | Time Series (`w=8`) | `sum by (uri, status) (rate(http_server_requests_seconds_count{application="control-plane-api"}[1m]))` | Highlights `2xx`, `4xx`, `5xx` traffic across `/api/v1/sources/**` and `/api/v1/experiments/**`. |

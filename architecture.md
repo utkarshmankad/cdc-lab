@@ -26,7 +26,7 @@ flowchart LR
 
     subgraph ControlPlane["Control & Auth Plane"]
         CLIENT["User / Test Harness"] -->|"Client Credentials"| OAUTH["oauth2-server\n(RS256 JWT + JWKS)"]
-        CLIENT -->|"Bearer JWT + Idempotency-Key"| API["control-plane-api\n(Spring Boot 3 / Java 21)"]
+        CLIENT -->|"Bearer JWT + Idempotency-Key"| API["control-plane-api\n(Spring Boot 4 / Java 21)"]
         API -->|"Validate JWKS"| OAUTH
         API -->|"State / Idempotency / Audit"| PGCP[("postgres-control-plane\nPostgreSQL 16 + Flyway")]
         API -->|"REST failover"| KC
@@ -52,7 +52,7 @@ flowchart LR
 |---|---|---|---|
 | **Build & Monorepo** | Apache Maven (Multi-module) | Maven 3.9+, Java 21 LTS | Shared BOM/dependency alignment across `cdc-sink`, `control-plane-api`, `traffic-generator`, and `common-observability`; first-class Spotless, Checkstyle, SpotBugs+FindSecBugs, JaCoCo, and OpenAPI/Avro plugins for all 16 CI phases. |
 | **Backend Language** | Java 21 LTS (Virtual Threads enabled where I/O-bound) | Eclipse Temurin 21 | Required by [specs.md](specs.md); provides modern records, sealed types, pattern matching, and compact G1GC memory footprints. |
-| **Control-Plane Framework** | Spring Boot 3.x, latest supported GA release at M01 (exact pin in parent POM / `docker-compose.yml`, recorded in `plan.md`) | Spring Web, Security OAuth2 Resource Server, Data JPA, Actuator, Micrometer | Rapid production-grade REST API, native JWKS JWT validation, HikariCP, Flyway integration, and Prometheus `/actuator/prometheus`. |
+| **Control-Plane Framework** | Spring Boot 4.x, latest OSS-supported GA release at M01 (exact pin in parent POM / `docker-compose.yml`, recorded in `plan.md`) | Spring Web, Security OAuth2 Resource Server, Data JPA, Actuator, Micrometer | Rapid production-grade REST API, native JWKS JWT validation, HikariCP, Flyway integration, and Prometheus `/actuator/prometheus`. |
 | **Source & Control DB** | PostgreSQL 16 | `postgres:16-alpine` | Native `pgoutput` logical replication on `postgres-source`; isolated `postgres-control-plane` DB for Control-Plane state + Iceberg REST JDBC catalog metadata. |
 | **CDC Engine** | Debezium PostgreSQL Connector | Debezium, latest supported GA release at M01 (exact pin in parent POM / `docker-compose.yml`, recorded in `plan.md`), compatible with the pinned Kafka Connect | Standard `pgoutput` streaming, signaling table (`debezium_signal`) for live incremental snapshots, and periodic `cdc_heartbeat` generation. |
 | **Streaming & Schema** | Apache ZooKeeper (3x), Apache Kafka (3x), Confluent Schema Registry | Confluent Platform **7.x**, newest patch at M01, pinned by digest (7.x is the last line supporting ZooKeeper; CP 8 / Kafka 4 removed it). Unfixable CVEs in this line are handled only via time-boxed `.trivyignore.yaml` entries (≤ 90 days, [.github/ci-cd-rules.md §5.4](.github/ci-cd-rules.md)) | Satisfies HA requirements (3x ZK, 3x Kafka, 3x Connect) and full Schema Registry compatibility matrix (`BACKWARD`, `FORWARD`, `FULL`, `NONE`, `*_TRANSITIVE`). |
@@ -73,7 +73,7 @@ cdc-lab/
 ├── modules/
 │   ├── common-observability/        # ErrorResponse, CorrelationId, LogSanitizer, ring-buffer MDC appender
 │   ├── cdc-sink/                    # Java 21 Kafka Avro consumer + Bronze/Silver Iceberg writer + DLQ
-│   ├── control-plane-api/           # Spring Boot 3 REST API, OAuth2 JWT, Idempotency, Cursor pagination, Flyway
+│   ├── control-plane-api/           # Spring Boot 4 REST API, OAuth2 JWT, Idempotency, Cursor pagination, Flyway
 │   └── traffic-generator/           # Configurable retail load generator & schema/experiment CLI harness
 ├── infra/
 │   ├── postgres-source/             # Init SQL (logical replication, retail DDL, signal & heartbeat tables)
@@ -188,3 +188,15 @@ The Prometheus JMX exporter runs as an in-process `-javaagent` (no extra contain
 | `postgres-exporter`, `kafka-exporter` (each) | 96 MiB | Native Go binaries |
 | `traffic-generator` (profile `load`) | 128 MiB | `-Xms48m -Xmx80m -XX:MaxMetaspaceSize=32m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC` |
 | **Total Ceiling (22 core + `traffic-generator` on-demand)** | **7,296 MiB** (7,168 MiB core) | **896 MiB headroom under 8,192 MiB limit** with the `load` profile active |
+
+---
+
+## 8. Architecture Change Log
+
+### 2026-12-11 — Supported Spring Boot 4 baseline (M01 / M07)
+- **Decision:** The repository owner approved moving the Control-Plane framework and parent dependency BOM from Spring Boot 3.x to an OSS-supported Spring Boot 4.x release before M01 implementation. M01 records the exact verified GA pin in its parent POM and plan entry; 4.2.0 is the current candidate, not an implementation claim.
+- **Rationale:** [Spring Boot 3.5.16](https://spring.io/blog/2026/06/25/spring-boot-3-5-16-available-now/) was the final OSS release of the 3.5 generation. A supported 4.x baseline resolves the previous requirement to select a supported 3.x release without assuming commercial support.
+- **Compatibility:** [Spring Boot 4.2 system requirements](https://docs.spring.io/spring-boot/4.2/system-requirements.html) permit Java 21 and Maven 3.9+. Follow the [Boot 4 migration guide](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.0-Migration-Guide) for modular starters, Spring Framework 7, Servlet 6.1 and Jackson 3. Align JUnit Jupiter with the selected BOM. Verify the existing error-envelope serialization contract in M01 and API behavior in M07.
+- **Impact:** M01 must verify BOM compatibility with the pinned CDC and Iceberg dependencies; M07 implements the API using Boot 4. The Java 21 runtime, HA topology, memory ceilings, REST behavior, authentication requirements, and quality gates remain required.
+- **Scope:** Documentation prerequisite only; M01 and M07 remain PENDING. Implementation and runtime verification belong to those milestones.
+- **PR:** Recorded after this specification PR is opened.

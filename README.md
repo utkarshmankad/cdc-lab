@@ -2,7 +2,7 @@
 
 `cdc-lab` is a self-contained, local Change Data Capture (CDC) experimentation platform designed to run on a 24 GB Mac (Colima) within a strict **≤ 8 GiB (8,192 MiB)** total container memory budget.
 
-It streams real-time retail transactions (`products`, `orders`, `order_items`, `price_changes`) from PostgreSQL 16 (`pgoutput`) through a fault-tolerant **3-node ZooKeeper + 3-broker Kafka + 3-worker Debezium Kafka Connect** pipeline and **Confluent Schema Registry (Avro)** into a **Java 21 idempotent sink** writing Medallion **Apache Iceberg v2** columnar tables (`retail_bronze` & `retail_silver`) on MinIO. A **Spring Boot 3 Control-Plane API** (secured with OAuth2 JWTs, Request-ID idempotency, and cursor pagination) manages connector lifecycles and incremental snapshots, while **Prometheus, Alertmanager, and Grafana** monitor SLOs and alert thresholds during controlled failure experiments.
+It streams real-time retail transactions (`products`, `orders`, `order_items`, `price_changes`) from PostgreSQL 16 (`pgoutput`) through a fault-tolerant **3-node ZooKeeper + 3-broker Kafka + 3-worker Debezium Kafka Connect** pipeline and **Confluent Schema Registry (Avro)** into a **Java 21 idempotent sink** writing Medallion **Apache Iceberg v2** columnar tables (`retail_bronze` & `retail_silver`) on MinIO. A **Spring Boot 4 Control-Plane API** (secured with OAuth2 JWTs, Request-ID idempotency, and cursor pagination) manages connector lifecycles and incremental snapshots, while **Prometheus, Alertmanager, and Grafana** monitor SLOs and alert thresholds during controlled failure experiments.
 
 ---
 
@@ -17,7 +17,7 @@ flowchart LR
     SINK -->|"Poison Pills"| DLQ["cdc.dlq"]
     SINK -->|"1. Raw Append"| BRONZE["retail_bronze.*\n(Iceberg Parquet on MinIO)"]
     SINK -->|"2. LSN-Guarded RowDelta"| SILVER["retail_silver.*\n(Iceberg v2 Deduplicated)"]
-    API["control-plane-api\n(Spring Boot 3 + OAuth2)"] -->|"Lifecycle / Signal"| KC & PG
+    API["control-plane-api\n(Spring Boot 4 + OAuth2)"] -->|"Lifecycle / Signal"| KC & PG
     API -->|"State & Idempotency"| PGCP["postgres-control-plane\n(PostgreSQL 16)"]
     PROM["Prometheus + Alertmanager"] --> GRAF["Grafana\n(3 Dashboards)"]
 ```
@@ -37,7 +37,7 @@ flowchart LR
 
 | Component | Technology | Why This Choice Was Made |
 |---|---|---|
-| **Backend & Sink** | **Java 21 LTS** + **Spring Boot 3.x** (latest supported release, pinned at M01) + **Maven** | Required backend language; strong static/security ecosystem (Spotless, Checkstyle, SpotBugs, FindSecBugs, JaCoCo) and native Iceberg Java SDK support. |
+| **Backend & Sink** | **Java 21 LTS** + **Spring Boot 4.x** (latest supported release, pinned at M01) + **Maven** | Required backend language; strong static/security ecosystem (Spotless, Checkstyle, SpotBugs, FindSecBugs, JaCoCo) and native Iceberg Java SDK support. |
 | **Target Lakehouse** | **Apache Iceberg v2** + **MinIO (S3)** + **Iceberg REST Catalog** + **DuckDB CLI** | Chosen over Snowflake and Athena (cloud-only SaaS with no local Docker runtime). Runs 100% locally in Docker Compose with columnar Parquet files, ACID snapshots, v2 row-level deletes/upserts, field-ID schema evolution, and Medallion deduplication. |
 | **Source & Control DB** | **PostgreSQL 16** (2 isolated instances) | Native `pgoutput` logical decoding on `postgres-source`; dedicated `postgres-control-plane` DB keeps Flyway-managed API/idempotency/Iceberg catalog metadata cleanly separated. |
 | **HA Streaming** | **ZooKeeper (3x)** + **Kafka (3x)** + **Kafka Connect (3x)** | True HA quorum and replication (`RF=3`, `minISR=2`, `unclean.leader.election.enable=false`) enabling real 1-node crash/rebalance experiments inside ≤ 8 GiB. |
