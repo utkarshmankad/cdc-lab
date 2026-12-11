@@ -15,6 +15,10 @@ setup() {
 
 ## M00 — Repository & CI bootstrap
 - **Status:** IN_PROGRESS
+- **Sub-milestones:**
+  - [ ] M00.1 — Workflow.
+- **Done when:**
+  - [ ] Tests pass.
 
 ## M01 — Maven and Compose skeleton
 - **Status:** PENDING
@@ -29,7 +33,12 @@ hygiene() { # TITLE REF [BODY]
     BASE_SHA="$BASE" HEAD_SHA="$(git rev-parse HEAD)" "$CI_DIR/pr-hygiene.sh"
 }
 
+tick_all() {
+  sed -i.bak 's/- \[ \] /- [x] /' plan.md && rm plan.md.bak
+}
+
 mark_done() {
+  tick_all
   sed -i.bak 's/- \*\*Status:\*\* IN_PROGRESS/- **Status:** DONE (PR #7) — verified: bats green/' plan.md && rm plan.md.bak
   git commit -qam "docs(m00): mark done"
 }
@@ -38,6 +47,23 @@ mark_done() {
   mark_done
   run hygiene "feat(m00): bootstrap CI" feat/m00-ci-bootstrap
   [ "$status" -eq 0 ]
+}
+
+@test "DONE with an unticked checklist item fails" {
+  sed -i.bak -e 's/- \[ \] M00.1/- [x] M00.1/' -e 's/- \*\*Status:\*\* IN_PROGRESS/- **Status:** DONE (PR #7)/' plan.md && rm plan.md.bak
+  git commit -qam "docs(m00): done early"
+  run hygiene "feat(m00): bootstrap CI" feat/m00-ci-bootstrap
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"1 unticked checklist item(s)"* ]]
+  [[ "$output" == *"Tests pass."* ]]
+}
+
+@test "DONE with the checklist removed fails" {
+  sed -i.bak -e '/- \[ \]/d' -e 's/- \*\*Status:\*\* IN_PROGRESS/- **Status:** DONE (PR #7)/' plan.md && rm plan.md.bak
+  git commit -qam "docs(m00): drop checklist"
+  run hygiene "feat(m00): bootstrap CI" feat/m00-ci-bootstrap
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no ticked checklist items"* ]]
 }
 
 @test "milestone PR without a plan.md change fails" {
@@ -77,7 +103,7 @@ mark_done() {
   BASE="$(git rev-parse HEAD)"
   git switch -qc feat/m00-ci-bootstrap-2
   git checkout -q feat/m00-ci-bootstrap -- plan.md
-  sed -i.bak 's/- \*\*Status:\*\* IN_PROGRESS/- **Status:** DONE (PR #7)/' plan.md && rm plan.md.bak
+  sed -i.bak -e 's/- \[ \] /- [x] /' -e 's/- \*\*Status:\*\* IN_PROGRESS/- **Status:** DONE (PR #7)/' plan.md && rm plan.md.bak
   git add plan.md && git commit -qm "feat(m00): create plan"
   run hygiene "feat(m00): bootstrap CI" feat/m00-ci-bootstrap
   [ "$status" -eq 0 ]
