@@ -65,7 +65,7 @@ Every milestone or discrete change runs on a single short-lived branch created f
 - **Two-step flow (the PR number exists only after the PR is opened):**
   1. Push the branch with the complete, verified implementation and open the PR.
   2. Push **one** follow-up commit that sets the milestone to `DONE` in `plan.md` with `PR #<n>` and the verification summary. Phase 2 (`pr-hygiene.sh`) fails a `feat/mNN-*` PR whose `plan.md` does not mark `mNN` `DONE` with that PR's own number.
-- **Machine-checked `plan.md` format** (Phase 2 `pr-hygiene.sh`): each milestone is a heading `## Mnn — <title>` (levels 2–4). A `feat/mNN-*` PR may change only lines inside its own `## Mnn` section, and that section must contain `Status: DONE` (any Markdown emphasis around `Status:` is fine) and `PR #<this PR's number>`.
+- **Machine-checked `plan.md` format** (Phase 2 `pr-hygiene.sh`): each milestone is a heading `## Mnn — <title>` (levels 2–4). A `feat/mNN-*` PR may change only lines inside its own `## Mnn` section (which ends at the next heading of the same or a higher level), and that section must contain `Status: DONE` (any Markdown emphasis around `Status:` is fine), `PR #<this PR's number>`, at least one ticked checkbox (`- [x]`), and no unticked checkbox (`- [ ]`): every sub-milestone and **Done when** item is ticked before the milestone is marked `DONE`.
 - Do not record the merge commit SHA in `plan.md`: squash-merging creates the SHA only after merge, and recording it would require a direct commit to `main`. The SHA is recoverable at any time with:
   ```bash
   git log --oneline --grep "(m03)" origin/main

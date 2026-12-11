@@ -25,6 +25,8 @@ MILESTONE_HEADING_RE = re.compile(r"^(?P<level>#{2,4})\s+M(?P<num>\d{2})\b")
 ANY_HEADING_RE = re.compile(r"^(?P<level>#{1,6})\s")
 HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(?P<start>\d+)(?:,(?P<count>\d+))? @@")
 DONE_RE = re.compile(r"status\W*\s*done\b", re.I)
+OPEN_BOX_RE = re.compile(r"^\s*[-*+] \[ \] (?P<item>.*)$", re.M)
+DONE_BOX_RE = re.compile(r"^\s*[-*+] \[[xX]\] ", re.M)
 
 
 def git(*args: str) -> str:
@@ -71,6 +73,15 @@ def check_plan(milestone: str, pr_number: str, base: str, head: str) -> list[str
     body = "\n".join(plan_lines[first - 1 : last])
     if not DONE_RE.search(body):
         errors.append(f"plan.md section {milestone.upper()} must set 'Status: DONE'")
+    open_items = [m.group("item") for m in OPEN_BOX_RE.finditer(body)]
+    if open_items:
+        shown = "; ".join(item[:60] for item in open_items[:5])
+        errors.append(
+            f"plan.md section {milestone.upper()} has {len(open_items)} unticked checklist item(s); "
+            f"tick every sub-milestone and 'Done when' box before DONE: {shown}"
+        )
+    elif not DONE_BOX_RE.search(body):
+        errors.append(f"plan.md section {milestone.upper()} has no ticked checklist items ('- [x]')")
     if not re.search(rf"PR #{re.escape(pr_number)}\b", body):
         errors.append(f"plan.md section {milestone.upper()} must reference this PR as 'PR #{pr_number}'")
 
