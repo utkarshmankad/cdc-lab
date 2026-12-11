@@ -88,7 +88,7 @@ M04 and M07 depend only on M03, so they may proceed in parallel. M10 needs both 
 - **Sub-milestones:**
   - M01.1 — Parent `pom.xml` and Maven wrapper:
     - Java 21 with `-Werror`.
-    - Dependency BOMs, with versions pinned to the latest supported releases at M01.
+    - Dependency BOMs, with versions pinned to the latest supported releases at M01, including an OSS-supported Spring Boot 4.x GA release. Record exact versions and compatibility evidence (architecture.md §8). Align JSON serialization and JUnit Jupiter with the selected BOM.
     - Spotless (google-java-format) and Checkstyle.
     - SpotBugs threshold `Medium` with every FindSecBugs `SECURITY` pattern.
     - JaCoCo `<minimum>0.80</minimum>` for line and branch.
@@ -233,7 +233,7 @@ M04 and M07 depend only on M03, so they may proceed in parallel. M10 needs both 
 - **Depends on:** M03
 - **Branch:** `feat/m07-control-plane-foundation`
 - **Sub-milestones:**
-  - M07.1 — `modules/control-plane-api` (Spring Boot 3, Java 21), with Flyway against `postgres-control-plane` and the baseline schema from [database.md](database.md).
+  - M07.1 — `modules/control-plane-api` (Spring Boot 4, Java 21), with Flyway against `postgres-control-plane` and the baseline schema from [database.md](database.md).
   - M07.2 — `oauth2-server` (mock-oauth2-server, fixed issuer). Resource-server chain: RS256 + JWKS, scopes `cdc:read`, `cdc:write`, `cdc:admin`. Public paths per [specs.md §5.2](specs.md).
   - M07.3 — Shared error handling using the `common-observability` envelope, so every 4xx and 5xx returns `{errorCode, message, logs, logsDump}`. Error catalogue from [api.md §4](api.md).
   - M07.4 — `IdempotencyService`:

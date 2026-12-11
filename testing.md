@@ -8,7 +8,7 @@ This document defines the multi-layered testing strategy for `cdc-lab`, mapped d
 |---|---|---|
 | **Phases 1–3** | State, PR hygiene, Repo guards | Verify clean diff, conventional commits, zero secrets/PII in code or fixtures |
 | **Phase 4–5** | Format, Style, Config Lint, Build & Compile | Spotless + Checkstyle + `shellcheck`/`bats` + `promtool`/`amtool`/`docker compose config` + Java 21 compilation across all Maven modules |
-| **Phase 6** | **Unit Tests** | Fast, isolated JUnit 5 / Mockito / AssertJ tests (no Docker) |
+| **Phase 6** | **Unit Tests** | Fast, isolated JUnit Jupiter (version aligned with the pinned Spring Boot 4 BOM) / Mockito / AssertJ tests (no Docker) |
 | **Phase 7** | **Integration Tests** | Testcontainers (`postgres:16`, Kafka, Schema Registry, MinIO/Iceberg) per module |
 | **Phase 8** | **Contract & Schema Check** | Generated OpenAPI vs committed `contracts/openapi.yaml` (and error-catalogue parity with [api.md](api.md)) + Avro compatibility matrix checks |
 | **Phases 9–12** | Static analysis, CodeQL, CVEs, Image scan | SpotBugs + FindSecBugs, CodeQL, dependency scan, container build & scan |
