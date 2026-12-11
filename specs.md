@@ -136,7 +136,7 @@ All services run in Docker Compose on macOS (24 GB host, Colima VM) with hard co
 - No credentials, private keys, tokens, or PII committed to Git (`.env.example` only; local secrets gitignored).
 - All `logs` and `logsDump` error payloads are strictly sanitized/redacted.
 - Control-plane endpoints require valid OAuth2 JWT bearer tokens with scope/audience validation (except `/actuator/health` and OpenAPI docs if configured).
-- **Production Hardening Baseline:** While local development runs inside an isolated Docker Compose bridge (`cdc-net`) with an optional `tls` profile, any production deployment of this solution MUST support the full Production Hardening Baseline defined in [security.md](file:///Users/utkarshmankad/Codes/cdc-lab/security.md) (TLS 1.3 / mTLS and SASL/SCRAM-SHA-512 across ZooKeeper, Kafka, Kafka Connect, Schema Registry, PostgreSQL, and MinIO, external OIDC IdP, and KMS-managed secrets).
+- **Production Hardening Baseline:** While local development runs inside an isolated Docker Compose bridge (`cdc-net`) with an optional `tls` profile, any production deployment of this solution MUST support the full Production Hardening Baseline defined in [security.md](security.md) (TLS 1.3 / mTLS and SASL/SCRAM-SHA-512 across ZooKeeper, Kafka, Kafka Connect, Schema Registry, PostgreSQL, and MinIO, external OIDC IdP, and KMS-managed secrets).
 
 ### 5.3 CI/CD Quality & Security Gates (16 Phases)
 Every pull request and `main` branch build must pass a **16-phase CI/CD pipeline**:

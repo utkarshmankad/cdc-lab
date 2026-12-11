@@ -1,7 +1,7 @@
 # Testing Plan & Verification Strategy: `cdc-lab`
 
 ## 1. Overview & CI/CD Alignment
-This document defines the multi-layered testing strategy for `cdc-lab`, mapped directly to the **16-phase CI/CD gate** and the 5 controlled failure experiments defined in [specs.md](file:///Users/utkarshmankad/Codes/cdc-lab/specs.md).
+This document defines the multi-layered testing strategy for `cdc-lab`, mapped directly to the **16-phase CI/CD gate** and the 5 controlled failure experiments defined in [specs.md](specs.md).
 
 ### Mapping to the 16-Phase CI/CD Gate
 | CI Phase | Verification Type | Scope & Enforcement |
@@ -10,7 +10,7 @@ This document defines the multi-layered testing strategy for `cdc-lab`, mapped d
 | **Phase 4–5** | Format, Style, Build & Compile | Spotless + Checkstyle + Java 21 compilation across all Maven modules |
 | **Phase 6** | **Unit Tests** | Fast, isolated JUnit 5 / Mockito / AssertJ tests (no Docker) |
 | **Phase 7** | **Integration Tests** | Testcontainers (`postgres:16`, Kafka, Schema Registry, MinIO/Iceberg) per module |
-| **Phase 8** | **Contract & Schema Check** | OpenAPI spec parity against [api.md](file:///Users/utkarshmankad/Codes/cdc-lab/api.md) + Avro compatibility matrix checks |
+| **Phase 8** | **Contract & Schema Check** | OpenAPI spec parity against [api.md](api.md) + Avro compatibility matrix checks |
 | **Phases 9–12** | Static analysis, CodeQL, CVEs, Image scan | SpotBugs + FindSecBugs, CodeQL, dependency scan, container build & scan |
 | **Phase 13** | **Coverage Gate** | JaCoCo **≥ 80%** minimum line & branch coverage |
 | **Phase 14** | **Smoke Test** | Docker Compose stack startup + end-to-end CDC & observability sanity check |
@@ -47,7 +47,7 @@ Executed via `mvn verify -Pintegration` using **Testcontainers** so CI PR builds
 
 ## 4. Contract & Schema Verification (`Phase 8`)
 
-1. **OpenAPI Contract Check:** Generates/validates OpenAPI 3 specification from `control-plane-api` and asserts all endpoints, pagination schemas, `Idempotency-Key` header requirements, and `{errorCode, message, logs, logsDump}` error schemas match [api.md](file:///Users/utkarshmankad/Codes/cdc-lab/api.md).
+1. **OpenAPI Contract Check:** Generates/validates OpenAPI 3 specification from `control-plane-api` and asserts all endpoints, pagination schemas, `Idempotency-Key` header requirements, and `{errorCode, message, logs, logsDump}` error schemas match [api.md](api.md).
 2. **Avro Schema Compatibility Suite:** Automated Schema Registry test suite verifying:
    - `BACKWARD` (default): adding optional column with default passes; deleting required column fails (`422`).
    - `FORWARD`: deleting optional column passes; adding required column without default fails.
@@ -60,7 +60,7 @@ Executed via `mvn verify -Pintegration` using **Testcontainers** so CI PR builds
 ## 5. Coverage Gate (`Phase 13`)
 - Enforced by JaCoCo Maven plugin (`jacoco:check`).
 - Minimum **80%** line coverage and **80%** branch coverage per application module (`common-observability`, `cdc-sink`, `control-plane-api`).
-- Excluding tests via `@Disabled` or relaxing assertions is prohibited by [AGENTS.md](file:///Users/utkarshmankad/Codes/cdc-lab/AGENTS.md).
+- Excluding tests via `@Disabled` or relaxing assertions is prohibited by [AGENTS.md](AGENTS.md).
 
 ---
 
@@ -99,7 +99,7 @@ Simulates steady-state retail activity followed by a **5x traffic Flash-Sale Bur
 ---
 
 ## 8. Controlled Failure Experiments Verification Matrix
-Automated scripts in `scripts/experiments/` verify all 5 failure experiments from [specs.md](file:///Users/utkarshmankad/Codes/cdc-lab/specs.md):
+Automated scripts in `scripts/experiments/` verify all 5 failure experiments from [specs.md](specs.md):
 1. **Connector Outage:** Pause connector for 70s under load → assert `CdcConnectorDown` alert fires + WAL retained bytes increase → resume → assert zero data loss and alert resolves.
 2. **Worker Crash:** `docker kill connect-1` under load → assert `connect-2`/`connect-3` rebalance task within 30s and streaming resumes with zero duplicate corruption.
 3. **Schema Evolution:** Run Iceberg `UpdateSchema` + `ALTER TABLE products ADD COLUMN category VARCHAR(64)` -> assert new rows populate `category` in Parquet; verify incompatible change fails with `422` under `BACKWARD`/`FULL_TRANSITIVE`.

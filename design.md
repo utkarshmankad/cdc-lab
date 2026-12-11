@@ -1,7 +1,7 @@
 # Dashboard & Observability Design: `cdc-lab`
 
 ## 1. Purpose & Design Goals
-This document defines the Grafana dashboards, panel layouts, PromQL metric bindings, visual thresholds, template variables, and experiment annotations for `cdc-lab`, derived directly from [specs.md](file:///Users/utkarshmankad/Codes/cdc-lab/specs.md).
+This document defines the Grafana dashboards, panel layouts, PromQL metric bindings, visual thresholds, template variables, and experiment annotations for `cdc-lab`, derived directly from [specs.md](specs.md).
 
 The dashboards are designed to support two workflows:
 1. **Steady-State Pipeline Monitoring:** Immediate visual confirmation of end-to-end CDC health, SLA compliance (`p95` freshness ≤ 5 min, WAL retention ≤ 1 GiB, connector `RUNNING`), and Apache Iceberg lakehouse ingestion.

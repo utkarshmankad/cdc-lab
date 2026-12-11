@@ -50,7 +50,7 @@ flowchart LR
 | Layer | Technology Choice | Version / Standard | Architectural Rationale |
 |---|---|---|---|
 | **Build & Monorepo** | Apache Maven (Multi-module) | Maven 3.9+, Java 21 LTS | Shared BOM/dependency alignment across `cdc-sink`, `control-plane-api`, `traffic-generator`, and `common-observability`; first-class Spotless, Checkstyle, SpotBugs+FindSecBugs, JaCoCo, and OpenAPI/Avro plugins for all 16 CI phases. |
-| **Backend Language** | Java 21 LTS (Virtual Threads enabled where I/O-bound) | Eclipse Temurin 21 | Required by [specs.md](file:///Users/utkarshmankad/Codes/cdc-lab/specs.md); provides modern records, sealed types, pattern matching, and compact G1GC memory footprints. |
+| **Backend Language** | Java 21 LTS (Virtual Threads enabled where I/O-bound) | Eclipse Temurin 21 | Required by [specs.md](specs.md); provides modern records, sealed types, pattern matching, and compact G1GC memory footprints. |
 | **Control-Plane Framework** | Spring Boot 3.4.x | Spring Web, Security OAuth2 Resource Server, Data JPA, Actuator, Micrometer | Rapid production-grade REST API, native JWKS JWT validation, HikariCP, Flyway integration, and Prometheus `/actuator/prometheus`. |
 | **Source & Control DB** | PostgreSQL 16 | `postgres:16-alpine` | Native `pgoutput` logical replication on `postgres-source`; isolated `postgres-control-plane` DB for Control-Plane state + Iceberg REST JDBC catalog metadata. |
 | **CDC Engine** | Debezium PostgreSQL Connector | Debezium 2.7+ on Kafka Connect 7.7+ | Standard `pgoutput` streaming, signaling table (`debezium_signal`) for live incremental snapshots, and periodic `cdc_heartbeat` generation. |
@@ -58,7 +58,7 @@ flowchart LR
 | **Target Lakehouse** | Apache Iceberg (v2) + Parquet + MinIO + Iceberg REST Catalog | Iceberg Java SDK 1.7.x, MinIO | Only open-source columnar lakehouse that runs 100% locally in Docker Compose with ACID snapshots, row-level v2 deletes/upserts, field-ID schema evolution, and Medallion (`bronze`/`silver`) tables. |
 | **Lakehouse Query Tool** | DuckDB CLI (on-demand) | `duckdb` 1.1+ | Zero persistent container memory overhead; verifies Parquet/Iceberg Silver tables directly in integration & experiment assertions. |
 | **Auth Issuer** | `mock-oauth2-server` | `ghcr.io/navikt/mock-oauth2-server` | Ultra-lightweight (~192 MiB container) issuing standard RS256 OAuth2 client-credentials JWTs with `/jwks` discovery. |
-| **Observability** | Prometheus + Alertmanager + Grafana + Exporters | Prom/AM/Grafana latest LTS | Metrics scraping, 3 mandatory SLO/health alert rules, webhook delivery, and 3 provisioned dashboards per [design.md](file:///Users/utkarshmankad/Codes/cdc-lab/design.md). |
+| **Observability** | Prometheus + Alertmanager + Grafana + Exporters | Prom/AM/Grafana latest LTS | Metrics scraping, 3 mandatory SLO/health alert rules, webhook delivery, and 3 provisioned dashboards per [design.md](design.md). |
 
 ---
 

@@ -1,7 +1,7 @@
 # Database & Lakehouse Schema Design: `cdc-lab`
 
 ## 1. Data Stores Overview
-Based on [specs.md](file:///Users/utkarshmankad/Codes/cdc-lab/specs.md) and [architecture.md](file:///Users/utkarshmankad/Codes/cdc-lab/architecture.md), `cdc-lab` manages schemas across three distinct persistence layers:
+Based on [specs.md](specs.md) and [architecture.md](architecture.md), `cdc-lab` manages schemas across three distinct persistence layers:
 
 | Data Store | Engine | Database / Namespace | Purpose | Migration Tool |
 |---|---|---|---|---|
