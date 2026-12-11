@@ -1,0 +1,164 @@
+# CI/CD Gate Rules: `cdc-lab`
+
+This file is the canonical definition of the **16-phase CI/CD pipeline** required by [specs.md §5.3](../specs.md) and enforced on `main` per [branching.md](../branching.md). Workflow files in `.github/workflows/` MUST implement exactly these rules. If a workflow and this file disagree, the workflow is wrong.
+
+---
+
+## 1. Triggers
+
+| Trigger | Scope | Path filtering |
+|---|---|---|
+| `pull_request` → `main` | All 16 phases, subject to the applicability matrix (§3) | **Yes** |
+| `push` → `main` (post-merge) | All 16 phases¹ | **No**: every phase runs |
+| `schedule` (nightly, 02:00 UTC) | All 16 phases¹ + 5 failure experiments (§6) | **No** |
+| `workflow_dispatch` | All 16 phases¹ | **No** |
+
+¹ Phase 2 (PR hygiene) has no PR to inspect on these events. Phase 1 marks it `not-applicable` with reason `non-pr-event`, so the gate accepts its `skipped` result (§2). No other phase may use this reason.
+
+- `pull_request_target` is **prohibited**.
+- PR runs use `concurrency: { group: ci-${{ github.ref }}, cancel-in-progress: true }`. `main` and nightly runs never cancel in progress.
+
+---
+
+## 2. Required Status Check
+
+- Branch protection on `main` requires **exactly one** status check: **`Phase 16 / CI gate`**.
+- Phase 16 runs with `if: always()`, `needs:` every phase 1–15, and passes **only if** every phase result is either:
+  - `success`, or
+  - `skipped` **and** Phase 1 marked that phase `not-applicable` for this change.
+- Any `failure`, `cancelled`, `timed_out`, or **unexpected** `skipped` (a skip Phase 1 did not mark as allowed) fails the gate.
+- The gate logic lives in `scripts/ci/ci-gate.sh` and is unit-tested (§7.4).
+
+---
+
+## 3. Phase 1 Change Classification & Applicability Matrix
+
+### 3.1 Change Classes
+Phase 1 (`scripts/ci/detect-state.sh`) diffs the PR against its merge base and assigns one or more classes:
+
+| Class | Paths |
+|---|---|
+| `docs` | `**/*.md` (excluding `.github/**`), `docs/**`, `LICENSE` |
+| `spec-contract` | `api.md`, `database.md`, `contracts/**` |
+| `java` | `pom.xml`, `modules/**`, `.mvn/**`, `mvnw*` |
+| `infra` | `docker-compose*.yml`, `.env.example`, `infra/**` |
+| `scripts` | `scripts/experiments/**` |
+| `ci` | `.github/**`, `scripts/ci/**` |
+
+Any file matching no class is treated as `java` (fail-safe: unknown paths run the full pipeline).
+
+### 3.2 Project-State Detection
+Phase 1 also records whether a Maven project exists (`pom.xml` at root) and whether `docker-compose.yml` exists. Before M01 delivers these files, Java and Compose phases are `not-applicable` with reason `no-maven-project` / `no-compose-stack`. Once the files exist, this reason can never apply again.
+
+The complete set of allowed `not-applicable` reasons is: `path-filter` (§3.3, PR runs only), `no-maven-project`, `no-compose-stack` (both before M01 only), and `non-pr-event` (Phase 2 only, §1). Any other skip fails the gate.
+
+### 3.3 Applicability Matrix (PR runs only)
+
+| Phase | `docs` only | `spec-contract` | `java` | `infra` | `scripts` | `ci` |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|
+| 1 Detect project state | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 2 PR hygiene | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 3 Repo guards | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 4 Format, style & config lint | — | — | ✅ | ✅ | ✅ | ✅ |
+| 5 Build and compile | — | ✅ | ✅ | — | — | ✅ |
+| 6 Unit tests | — | — | ✅ | — | — | ✅ |
+| 7 Integration tests | — | — | ✅ | ✅ | — | ✅ |
+| 8 Contract / OpenAPI & Avro | — | ✅ | ✅ | ✅ | — | ✅ |
+| 9 Static analysis | — | — | ✅ | — | — | ✅ |
+| 10 CodeQL | — | — | ✅ | — | — | ✅ |
+| 11 Dependency vulnerabilities | — | — | ✅ | ✅ | — | ✅ |
+| 12 Container build & scan | — | — | ✅ | ✅ | — | ✅ |
+| 13 Coverage gate | — | — | ✅ | — | — | ✅ |
+| 14 Smoke test | — | — | ✅ | ✅ | ✅ | ✅ |
+| 15 Performance test | — | — | ✅ | ✅ | ✅ | ✅ |
+| 16 CI gate | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+
+Rules:
+- A PR with several classes runs the **union** of applicable phases.
+- **`ci` class runs every phase.** A change to workflows or CI scripts can never skip the gates it could weaken.
+- `spec-contract` runs Phase 8 so that edits to [api.md](../api.md) or [database.md](../database.md) are checked against the implemented contracts.
+
+---
+
+## 4. Phase Definitions
+
+Every phase job declares `timeout-minutes` and least-privilege `permissions:` (default `contents: read`).
+
+| # | Phase | Tooling / Command | Pass criteria | Timeout |
+|---|---|---|---|---:|
+| 1 | **Detect project state** | `scripts/ci/detect-state.sh` | Emits change classes + per-phase `applicable`/`not-applicable` outputs as JSON | 5 |
+| 2 | **PR hygiene** | `scripts/ci/pr-hygiene.sh` | PR title is a Conventional Commit (`^(feat\|fix\|test\|refactor\|docs\|ci\|chore)(\(m\d{2}\|[a-z0-9-]+\))?: .+`); branch name matches [branching.md §2](../branching.md); `feat/mNN-*` PRs change `plan.md` for milestone `mNN` only; PR body contains a **Verification** section. Skipped on `push`/`schedule`. | 5 |
+| 3 | **Repo guards** | `gitleaks` (full history on nightly, diff on PR); `scripts/ci/pii-guard.sh`; `scripts/ci/forbidden-files.sh`; `actionlint`; `scripts/ci/workflow-guard.sh`; `scripts/ci/compose-budget.sh` | Zero secrets; zero PII patterns (emails, phone numbers, PANs) outside `example.com`/`example.org` synthetic allowlist; no `.env`, `*.pem`, `*.key`, `target/`, `.idea/`, `*.log`; workflows pass §5; compose: sum of `mem_limit` across **all services in all profiles** ≤ **8,192 MiB**, 3× ZooKeeper / Kafka / Connect, `min.insync.replicas=2`, `unclean.leader.election.enable=false`, every Java service sets `-Xms`, `-Xmx`, `-XX:MaxMetaspaceSize`, `-XX:+ExitOnOutOfMemoryError` | 10 |
+| 4 | **Format, style & config lint** | `mvn -B spotless:check checkstyle:check` (when a Maven project exists); `shellcheck` on `scripts/**`; `bats scripts/ci/tests/`; `docker compose config -q`; `promtool check rules infra/prometheus/*.rules.yml` and `promtool check config`; `amtool check-config infra/alertmanager/alertmanager.yml`; `jq empty` on every Grafana dashboard JSON plus a UID-uniqueness check | Zero violations; all configs parse and validate | 10 |
+| 5 | **Build and compile** | `mvn -B -DskipTests package` (Temurin 21) | All modules compile; `-Werror` on javac warnings | 15 |
+| 6 | **Unit tests** | `mvn -B test` | 100% pass; no Docker; JaCoCo exec uploaded | 15 |
+| 7 | **Integration tests** | `mvn -B verify -Pintegration` (Testcontainers) | 100% pass; JaCoCo exec uploaded | 30 |
+| 8 | **Contract / OpenAPI & Avro** | `scripts/ci/openapi-parity.sh`: semantic diff (`openapi-diff`/`oasdiff`) of the spec generated by `control-plane-api` vs. the committed `contracts/openapi.yaml`, plus a check that every `errorCode` in `contracts/openapi.yaml` appears in the [api.md §4](../api.md) catalogue and vice versa; `mvn -B verify -Pcontracts` (Avro compatibility matrix in [testing.md §4](../testing.md)) | Zero contract drift; error catalogues identical; all compatibility assertions pass | 20 |
+| 9 | **Static analysis** | `mvn -B spotbugs:check` with FindSecBugs | Zero SpotBugs findings at threshold `Medium`; **every** FindSecBugs (`SECURITY` category) pattern enforced at any rank, including `Low`; exclusions per §5.4 | 15 |
+| 10 | **CodeQL (SAST)** | `github/codeql-action` languages `java-kotlin`, `actions`; query suite `security-extended` | Zero `error`/`warning` alerts introduced; `security-events: write` on this job only | 30 |
+| 11 | **Dependency vulnerabilities** | `actions/dependency-review-action` (PR); `trivy fs --scanners vuln` on `pom.xml` tree | No `HIGH`/`CRITICAL` with a fix available; no GPL/AGPL-licensed Maven runtime dependency (applies to code linked into project modules; separately-run third-party containers such as MinIO and Grafana are out of scope) | 10 |
+| 12 | **Container build & image scan** | `docker buildx build` per module image; `trivy image` | Builds succeed; no `HIGH`/`CRITICAL` with a fix available; images run as non-root; base images pinned by digest | 25 |
+| 13 | **Coverage gate** | `jacoco:merge` (unit + integration) → `jacoco:check` | ≥ **80% line** and ≥ **80% branch** per module (`common-observability`, `cdc-sink`, `control-plane-api`) | 10 |
+| 14 | **Smoke test** | `scripts/ci/smoke.sh` against full 22-container `docker compose up` | All steps in [testing.md §6](../testing.md) pass; `docker stats` total ≤ 8,192 MiB | 25 |
+| 15 | **Performance test** | `docker compose --profile load up -d traffic-generator`, then `scripts/experiments/perf-flash-sale.sh` (5-minute workload) | All thresholds in [testing.md §7.2](../testing.md) | 20 |
+| 16 | **CI gate** | `scripts/ci/ci-gate.sh` | §2 rules | 5 |
+
+### 4.1 Phase Dependency Graph
+```text
+1 ─┬─> 2
+   ├─> 3 ──> 4 ──> 5 ─┬─> 6 ──> 7 ──> 13
+   │                  ├─> 8
+   │                  ├─> 9
+   │                  ├─> 10
+   │                  ├─> 11
+   │                  └─> 12 ──> 14 ──> 15
+   └────────────────────────────────────────> 16 (needs 1–15, if: always())
+```
+
+### 4.2 Runner Requirements
+- Phases 14–15 run on `ubuntu-latest` standard runners (4 vCPU / 16 GB for public repositories), which fit the full 22-container stack within its 8 GiB budget. The **full HA topology is always used**; a reduced-replica "smoke profile" is prohibited (AGENTS.md §3.1).
+  > **Decision D7:** The repository is **public**, so the standard 4 vCPU / 16 GB runner applies. Making it private requires first updating this section with a larger or self-hosted runner; otherwise Phases 14–15 fail (they never skip).
+- If a runner is ever too small to host the stack, Phase 14/15 MUST fail, never skip.
+
+---
+
+## 5. Workflow Integrity Rules (enforced by Phase 3 `workflow-guard.sh`)
+
+### 5.1 Prohibited Constructs
+- `continue-on-error: true` on any phase job or step.
+- `if: false`, or any `if:` that skips a phase without reading Phase 1 applicability output.
+- `pull_request_target`, `workflow_run` with untrusted checkout, or `${{ github.event.* }}` interpolated directly into `run:` scripts (pass via `env:`).
+- `-DskipTests`, `-Dmaven.test.skip`, `-Dspotbugs.skip`, `-Djacoco.skip`, `-Dcheckstyle.skip`, `-Dspotless.check.skip` outside Phase 5.
+- Lowering JaCoCo thresholds below 0.80, raising the SpotBugs threshold above `Medium`, or excluding/raising the rank of any FindSecBugs `SECURITY` pattern.
+
+### 5.2 Supply-Chain Pinning
+- Third-party actions MUST be pinned to a full 40-character commit SHA with a version comment (`uses: actions/checkout@<sha> # v4.2.2`).
+- Container base images MUST be pinned by digest.
+- Maven plugins MUST declare explicit versions in the parent POM.
+
+### 5.3 Secrets & Permissions
+- Workflow-level `permissions: contents: read`; elevate per job only (`security-events: write` for CodeQL, `pull-requests: read` for PR hygiene).
+- CI uses **only synthetic credentials** from `.env.example`. No repository secrets are required for any phase; adding one needs a documented rationale in this file.
+- Uploaded artifacts (test reports, compose logs) MUST pass through `LogSanitizer`-equivalent redaction (`scripts/ci/redact-logs.sh`) and expire after **7 days**.
+
+### 5.4 Suppressions
+- SpotBugs exclusions: narrow `<Match>` on class + method + bug pattern, with a `<!-- security rationale: ... -->` comment.
+- Trivy / dependency-review ignores: entry in `.trivyignore.yaml` with CVE ID, rationale, and `expired_at` ≤ 90 days.
+- CodeQL dismissals: only via the GitHub UI with a written justification; never by excluding queries in config.
+
+---
+
+## 6. Nightly Extended Run
+In addition to all 16 phases (no path filtering), the nightly run starts `traffic-generator` (`docker compose --profile load up -d traffic-generator`) and executes the 5 controlled failure experiments in `scripts/experiments/` ([testing.md §8](../testing.md)):
+`connector-outage.sh`, `worker-crash.sh`, `schema-evolution.sh`, `incremental-snapshot.sh`, `sink-outage.sh`.
+
+- Experiments are **not** a PR merge gate (runtime and fault injection make them unsuitable per-PR), but a nightly failure automatically opens a GitHub issue labelled `ci-nightly-failure` (`issues: write` on that job only).
+- An open `ci-nightly-failure` issue blocks the next release tag (§5 of [branching.md](../branching.md)) until it is resolved.
+
+---
+
+## 7. Change Control for This File & CI Scripts
+1. Changes to this file, `.github/workflows/**`, or `scripts/ci/**` go through a `ci/<slug>` branch and PR per [branching.md](../branching.md).
+2. Such PRs are classified `ci` and run **all** phases (§3.3).
+3. A change that weakens any gate (removing a phase, lowering a threshold, adding a suppression class) requires a matching update to [specs.md](../specs.md) or [AGENTS.md](../AGENTS.md) in the same PR, per AGENTS.md §1.
+4. `scripts/ci/ci-gate.sh` and `scripts/ci/detect-state.sh` have tests (`scripts/ci/tests/`, run in Phase 4 via `bats`) covering: docs-only skip allowed, `ci` class forces all phases, unknown paths fail-safe to `java`, unexpected skip fails the gate, and `cancelled` fails the gate.

@@ -23,9 +23,12 @@
   - Exact `aud` (audience = `cdc-lab-control-plane`) match
   - `exp` / `nbf` validity
   - Required `scope` and `roles` claims
+- **Fixed Issuer & Hostname:** `control-plane-api` validates `iss = http://oauth2-server:8085/default` and fetches JWKS from `http://oauth2-server:8085/default/jwks`. Because `mock-oauth2-server` derives `iss` from the request `Host` header, host-side clients request tokens from `http://localhost:8085/default/token` with `Host: oauth2-server:8085`.
+- **POC Limitation — Client Authentication:** `mock-oauth2-server` does not verify client secrets; the `cdc-reader` / `cdc-operator` / `cdc-admin` profiles are realized by per-client token callbacks in `infra/oauth2-server/config.json` that set `scope`, `roles`, `aud`, and the 900s TTL. Anyone who can reach port 8085 can therefore mint any profile's token. RBAC is enforced on the **API side** and is real; client authentication is not. The Production Hardening Baseline (external OIDC IdP) closes this gap.
 
 ### 2.2 Alertmanager Webhook (`/api/v1/alerts/webhook`)
-- Protected by **both** internal `cdc-net` Docker network isolation and **shared secret / HMAC-SHA256 authentication** (`Authorization: Bearer <webhook-secret>` or `X-Webhook-Signature` verified with constant-time comparison).
+- Protected by **both** internal `cdc-net` Docker network isolation and a **static shared secret**: Alertmanager's native `webhook_config.http_config.authorization` (`type: WebhookSecret`, `credentials_file` mounted from `.env`-generated config) sends `Authorization: WebhookSecret <secret>`, verified with constant-time comparison. Alertmanager cannot sign request bodies, so HMAC is not used. The custom `WebhookSecret` scheme (not `Bearer`) keeps Spring's bearer-token resolver from treating it as a JWT, and the endpoint is served by a separate `SecurityFilterChain` without the OAuth2 resource server.
+- This is the single documented exception to JWT validation and `Idempotency-Key` ([AGENTS.md §3.3](AGENTS.md)). Replays are deduplicated on SHA-256 of `groupKey` + `status` + each alert's `fingerprint` and `startsAt` (`alert_events.dedup_hash`, unique).
 
 ---
 
@@ -36,14 +39,15 @@ Access to the Control-Plane API is partitioned across three distinct OAuth2 clie
 | Client Profile | Role | Granted Scopes | Permitted Operations |
 |---|---|---|---|
 | `cdc-reader` | `ROLE_VIEWER` | `cdc:read` | Read-only `GET` access to `/sources`, `/sources/{id}/snapshots`, `/schemas/{subject}`, `/audits`, `/dlq`, `/experiments`, `/alerts`. |
-| `cdc-operator` | `ROLE_OPERATOR` | `cdc:read`, `cdc:write` | All `cdc-reader` permissions + `POST /sources`, `pause`, `resume`, `snapshots`, `POST/PATCH /experiments`, and `PUT /schemas/{subject}/compatibility` (`BACKWARD`, `FORWARD`, `FULL`, `*_TRANSITIVE`). |
+| `cdc-operator` | `ROLE_OPERATOR` | `cdc:read`, `cdc:write` | All `cdc-reader` permissions + `POST /sources`, `pause`, `resume`, `snapshots`, `POST/PATCH /experiments`, `POST /schemas/{subject}/compatibility-check`, and `PUT /schemas/{subject}/compatibility` (`BACKWARD`, `FORWARD`, `FULL`, `*_TRANSITIVE`). |
 | `cdc-admin` | `ROLE_ADMIN` | `cdc:read`, `cdc:write`, `cdc:admin` | All `cdc-operator` permissions + destructive `DELETE /sources/{sourceId}` and switching Schema Registry compatibility to `NONE`. |
 
 ### Endpoint Access Matrix
 - `GET /api/v1/**` → requires `cdc:read` (`ROLE_VIEWER`+)
-- `POST /api/v1/sources`, `POST .../pause`, `POST .../resume`, `POST .../snapshots`, `POST/PATCH /api/v1/experiments` → requires `cdc:write` (`ROLE_OPERATOR`+)
+- `POST /api/v1/sources`, `POST .../pause`, `POST .../resume`, `POST .../snapshots`, `POST/PATCH /api/v1/experiments`, `POST /api/v1/schemas/{subject}/compatibility-check`, `PUT /api/v1/schemas/{subject}/compatibility` (any mode except `NONE`) → requires `cdc:write` (`ROLE_OPERATOR`+)
 - `PUT /api/v1/schemas/{subject}/compatibility` (mode `NONE`) and `DELETE /api/v1/sources/{sourceId}` → requires `cdc:admin` (`ROLE_ADMIN`)
-- `/actuator/health`, `/actuator/prometheus` → read-only local observability endpoints (Prometheus scrape)
+- `/actuator/health`, `/actuator/prometheus`, `/v3/api-docs/**`, `/swagger-ui/**` → unauthenticated read-only endpoints (health, Prometheus scrape, API docs)
+- `POST /api/v1/alerts/webhook` → shared secret only (§2.2)
 
 ---
 
@@ -53,14 +57,19 @@ No application service connects as PostgreSQL `SUPERUSER` or MinIO root administ
 
 | Component | Service Account | Granted Privileges (Least Privilege) | Denied / Guarded |
 |---|---|---|---|
-| `postgres-source` | `debezium_replicator` | `LOGIN`, `REPLICATION`, `SELECT` on retail tables + `debezium_signal`; `INSERT, UPDATE` only on `cdc_heartbeat` | No `SUPERUSER`, no DDL (`CREATE`/`ALTER`/`DROP`) |
+| `postgres-source` | `debezium_replicator` | `LOGIN`, `REPLICATION`, `SELECT` on retail tables; `SELECT, INSERT, DELETE` on `debezium_signal` (incremental-snapshot open/close watermark rows); `INSERT, UPDATE` only on `cdc_heartbeat` | No `SUPERUSER`, no DDL (`CREATE`/`ALTER`/`DROP`); does not own `cdc_retail_pub`, so the connector runs with `publication.autocreate.mode=disabled` |
 | `postgres-source` | `cp_signal_writer` | `INSERT, SELECT` on `public.debezium_signal` only | No access to retail domain tables or replication |
-| `postgres-source` | `traffic_gen_user` | `SELECT, INSERT, UPDATE, DELETE` on `products`, `orders`, `order_items`, `price_changes` | No DDL, no `REPLICATION`, no access to `debezium_signal` |
+| `postgres-source` | `cp_slot_admin` | `LOGIN`, `REPLICATION` (needed only for `pg_drop_replication_slot` during `DELETE /api/v1/sources/{id}`) | No table privileges, no `SUPERUSER`, no DDL |
+| `postgres-source` | `traffic_gen_user` | `SELECT, INSERT, UPDATE, DELETE` on `products`, `orders`, `order_items`, `price_changes`, `wal_ballast` | No DDL, no `REPLICATION`, no access to `debezium_signal` |
+| `postgres-source` | `schema_evolver` | Owner of the 4 retail tables (PostgreSQL requires ownership for `ALTER TABLE`); used only by `traffic-generator schema-evolve` for Schema Evolution Experiment #3, after the Iceberg `UpdateSchema` step | No `SUPERUSER`, no `REPLICATION`, no `CREATE` on schema/database |
 | `postgres-source` | `postgres_exporter` | `pg_monitor` role only | No table data `SELECT`, no writes |
 | `postgres-control-plane` | `cp_app_user` | DML (`SELECT, INSERT, UPDATE, DELETE`) on `control_plane` DB | Isolated from `iceberg_catalog` DB; DDL restricted to Flyway migration role |
 | `postgres-control-plane` | `iceberg_catalog_user` | Full access strictly on `iceberg_catalog` DB | Zero access to `control_plane` DB |
 | `minio` | `cdc_sink_rw` | `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:ListBucket` on `cdc-lakehouse` bucket | No bucket creation/deletion or IAM admin actions |
 | `minio` | `iceberg_readonly` | `s3:GetObject`, `s3:ListBucket` on `cdc-lakehouse` (used by DuckDB verification) | Zero write/delete permissions |
+| `minio` | `iceberg_rest_catalog` | `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:ListBucket` on `cdc-lakehouse/warehouse/*` (used by `iceberg-rest` to write table metadata, including `UpdateSchema` commits from `traffic-generator schema-evolve`) | No bucket creation/deletion or IAM admin actions |
+| `kafka` | `control-plane-api` consumer | Read `cdc.dlq` only (consumer group `control-plane-dlq-indexer`) | No produce; no access to data topics (enforced by ACLs in the Production Hardening Baseline) |
+| Kafka Connect | DB password | Supplied to workers as env var `CDC_SOURCE_DB_PASSWORD` and referenced in connector config as `${env:CDC_SOURCE_DB_PASSWORD}` (`EnvVarConfigProvider`) | Never in `control_plane` DB, audit rows, API responses, or Connect REST output |
 
 ---
 
@@ -72,8 +81,8 @@ No application service connects as PostgreSQL `SUPERUSER` or MinIO root administ
 | **Broken Access Control (BOLA/BFLA)** | Low-privilege token triggering `DELETE /sources` or setting compatibility `NONE` | Method-level `@PreAuthorize` enforcing distinct client profiles (`ROLE_VIEWER`, `ROLE_OPERATOR`, `ROLE_ADMIN`), strict `aud`/`iss`, and short 15m TTL. |
 | **SSRF / Internal Host Probing** | Malicious `dbHost`/`dbPort` passed to `POST /api/v1/sources` | Strict allowlist validation on `dbHost` (e.g., `postgres-source` / approved host pattern) and `dbPort` (`5432`) before creating connector configs. |
 | **SQL Injection & Deserialization Attacks** | Crafted inputs in API filters/cursors or malformed Kafka payloads | Parameterized JPA/JDBC queries only; opaque Base64 cursor validation; Avro schema validation via Schema Registry with poison-pill isolation to `cdc.dlq`. |
-| **Replay & Race-Condition Attacks** | Duplicate mutating requests or out-of-order CDC replays | Mandatory `Idempotency-Key` with SHA-256 request hash check (`409` on mismatch/in-flight); Silver Iceberg `source_lsn` monotonic guard. |
-| **Webhook Spoofing** | Forged alerts posted to `/api/v1/alerts/webhook` | Shared bearer/HMAC signature validation + internal `cdc-net` isolation. |
+| **Replay & Race-Condition Attacks** | Duplicate mutating requests, cross-client key reuse, or out-of-order CDC replays | Mandatory `Idempotency-Key` scoped to `(client_id, key)` with SHA-256 request hash check (`409` on mismatch/in-flight) so one client can never receive another client's stored response; Silver Iceberg `source_lsn` monotonic guard. |
+| **Webhook Spoofing** | Forged alerts posted to `/api/v1/alerts/webhook` | Constant-time `WebhookSecret` shared-secret validation + `groupKey` dedup + internal `cdc-net` isolation. |
 | **WAL Disk Exhaustion (DoS)** | Connector left paused/down indefinitely while traffic continues | Prometheus `CdcWalRetentionHigh` alert at `> 1 GiB` + Debezium `heartbeat.interval.ms` slot advancement. |
 
 ---

@@ -32,6 +32,7 @@ flowchart LR
         API -->|"REST failover"| KC
         API -->|"Insert debezium_signal"| PGSRC
         API <-->|"Compatibility / Subjects"| SR
+        DLQ -->|"DLQ indexer (metadata only)"| API
     end
 
     subgraph ObservabilityPlane["Observability Plane"]
@@ -51,12 +52,12 @@ flowchart LR
 |---|---|---|---|
 | **Build & Monorepo** | Apache Maven (Multi-module) | Maven 3.9+, Java 21 LTS | Shared BOM/dependency alignment across `cdc-sink`, `control-plane-api`, `traffic-generator`, and `common-observability`; first-class Spotless, Checkstyle, SpotBugs+FindSecBugs, JaCoCo, and OpenAPI/Avro plugins for all 16 CI phases. |
 | **Backend Language** | Java 21 LTS (Virtual Threads enabled where I/O-bound) | Eclipse Temurin 21 | Required by [specs.md](specs.md); provides modern records, sealed types, pattern matching, and compact G1GC memory footprints. |
-| **Control-Plane Framework** | Spring Boot 3.4.x | Spring Web, Security OAuth2 Resource Server, Data JPA, Actuator, Micrometer | Rapid production-grade REST API, native JWKS JWT validation, HikariCP, Flyway integration, and Prometheus `/actuator/prometheus`. |
+| **Control-Plane Framework** | Spring Boot 3.x, latest supported GA release at M01 (exact pin in parent POM / `docker-compose.yml`, recorded in `plan.md`) | Spring Web, Security OAuth2 Resource Server, Data JPA, Actuator, Micrometer | Rapid production-grade REST API, native JWKS JWT validation, HikariCP, Flyway integration, and Prometheus `/actuator/prometheus`. |
 | **Source & Control DB** | PostgreSQL 16 | `postgres:16-alpine` | Native `pgoutput` logical replication on `postgres-source`; isolated `postgres-control-plane` DB for Control-Plane state + Iceberg REST JDBC catalog metadata. |
-| **CDC Engine** | Debezium PostgreSQL Connector | Debezium 2.7+ on Kafka Connect 7.7+ | Standard `pgoutput` streaming, signaling table (`debezium_signal`) for live incremental snapshots, and periodic `cdc_heartbeat` generation. |
-| **Streaming & Schema** | Apache ZooKeeper (3x), Apache Kafka (3x), Confluent Schema Registry | Confluent CP 7.7.x | Satisfies HA requirements (3x ZK, 3x Kafka, 3x Connect) and full Schema Registry compatibility matrix (`BACKWARD`, `FORWARD`, `FULL`, `NONE`, `*_TRANSITIVE`). |
-| **Target Lakehouse** | Apache Iceberg (v2) + Parquet + MinIO + Iceberg REST Catalog | Iceberg Java SDK 1.7.x, MinIO | Only open-source columnar lakehouse that runs 100% locally in Docker Compose with ACID snapshots, row-level v2 deletes/upserts, field-ID schema evolution, and Medallion (`bronze`/`silver`) tables. |
-| **Lakehouse Query Tool** | DuckDB CLI (on-demand) | `duckdb` 1.1+ | Zero persistent container memory overhead; verifies Parquet/Iceberg Silver tables directly in integration & experiment assertions. |
+| **CDC Engine** | Debezium PostgreSQL Connector | Debezium, latest supported GA release at M01 (exact pin in parent POM / `docker-compose.yml`, recorded in `plan.md`), compatible with the pinned Kafka Connect | Standard `pgoutput` streaming, signaling table (`debezium_signal`) for live incremental snapshots, and periodic `cdc_heartbeat` generation. |
+| **Streaming & Schema** | Apache ZooKeeper (3x), Apache Kafka (3x), Confluent Schema Registry | Confluent Platform **7.x**, newest patch at M01, pinned by digest (7.x is the last line supporting ZooKeeper; CP 8 / Kafka 4 removed it). Unfixable CVEs in this line are handled only via time-boxed `.trivyignore.yaml` entries (≤ 90 days, [.github/ci-cd-rules.md §5.4](.github/ci-cd-rules.md)) | Satisfies HA requirements (3x ZK, 3x Kafka, 3x Connect) and full Schema Registry compatibility matrix (`BACKWARD`, `FORWARD`, `FULL`, `NONE`, `*_TRANSITIVE`). |
+| **Target Lakehouse** | Apache Iceberg (v2) + Parquet + MinIO + Iceberg REST Catalog | Iceberg Java SDK latest supported GA release at M01 (exact pin in parent POM / `docker-compose.yml`, recorded in `plan.md`); MinIO pinned by digest to the last published community image | Only open-source columnar lakehouse that runs 100% locally in Docker Compose with ACID snapshots, row-level v2 deletes/upserts, field-ID schema evolution, and Medallion (`bronze`/`silver`) tables. |
+| **Lakehouse Query Tool** | DuckDB CLI (on-demand) | `duckdb` pinned to a version whose `iceberg` extension supports Iceberg REST catalog attach **and** v2 positional delete files (1.1 does not; verify the exact pin in M01) | Zero persistent container memory overhead; verifies Parquet/Iceberg Silver tables directly in integration & experiment assertions. |
 | **Auth Issuer** | `mock-oauth2-server` | `ghcr.io/navikt/mock-oauth2-server` | Ultra-lightweight (~192 MiB container) issuing standard RS256 OAuth2 client-credentials JWTs with `/jwks` discovery. |
 | **Observability** | Prometheus + Alertmanager + Grafana + Exporters | Prom/AM/Grafana latest LTS | Metrics scraping, 3 mandatory SLO/health alert rules, webhook delivery, and 3 provisioned dashboards per [design.md](design.md). |
 
@@ -67,7 +68,7 @@ flowchart LR
 ```text
 cdc-lab/
 ├── pom.xml                          # Parent POM: Java 21, shared plugins (Spotless, SpotBugs, JaCoCo)
-├── docker-compose.yml               # Full 22-container HA topology (<= 8,192 MiB total mem_limit)
+├── docker-compose.yml               # 22 core containers + traffic-generator (profile `load`); <= 8,192 MiB total mem_limit
 ├── .env.example                     # Safe template environment variables
 ├── modules/
 │   ├── common-observability/        # ErrorResponse, CorrelationId, LogSanitizer, ring-buffer MDC appender
@@ -92,7 +93,10 @@ cdc-lab/
 
 ### 4.1 CDC Capture & Partition Ordering
 1. `postgres-source` commits changes to `products`, `orders`, `order_items`, `price_changes`, `debezium_signal`, and `cdc_heartbeat`.
-2. Debezium (`connect-1..3`) reads the WAL via `pgoutput` replication slot `debezium_retail_slot`, wraps each change in an Avro envelope (`before`, `after`, `op`, `ts_ms`, `source.lsn`, `source.txId`, `source.snapshot`), registers/validates the schema in Schema Registry, and produces to `cdc.public.<table>` keyed by Primary Key (`acks=all`, `RF=3`, `min.insync.replicas=2`).
+2. Debezium (`connect-1..3`) reads the WAL via `pgoutput` replication slot `debezium_retail_slot`, wraps each change in an Avro envelope (`before`, `after`, `op`, `ts_ms`, `source.lsn`, `source.sequence`, `source.txId`, `source.snapshot`), registers/validates the schema in Schema Registry, and produces to `cdc.public.<table>` keyed by Primary Key (`topic.prefix=cdc`, `acks=all`, `RF=3`, `min.insync.replicas=2`).
+   - Heartbeat rows are captured as ordinary change events on `cdc.public.cdc_heartbeat`; this is the "heartbeat topic" the sink consumes. Debezium's internal `__debezium-heartbeat.cdc` topic is not consumed by `cdc-sink`.
+   - The connector config generated by `control-plane-api` always sets `tombstones.on.delete=false`, `publication.autocreate.mode=disabled` (the publication is pre-created), `signal.enabled.channels=source`, `signal.data.collection=public.debezium_signal` (with `public.debezium_signal` in `table.include.list`; verify the exact `signal.data.collection` format against the pinned Debezium version), and references the DB password only through a Kafka Connect config provider placeholder (`${env:...}` / `${file:...}`), never a literal.
+   - `cdc-sink` subscribes to an explicit topic list (never a `cdc\..*` pattern) so it never consumes `cdc.dlq`.
 3. Key-based Kafka partitioning guarantees strict per-PK ordering within each table topic.
 
 ### 4.2 Java 21 Sink Service (`cdc-sink`) Write Path
@@ -101,23 +105,26 @@ cdc-lab/
 ```mermaid
 flowchart TD
     POLL["Poll Kafka Batch\n(4 retail topics + heartbeat)"] --> DESER{"Avro Deserialize\n& Validate"}
+    DESER -->|"Tombstone (null value)"| TOMB["Skip + Increment\ncdc_sink_tombstones_skipped_total"]
     DESER -->|"Poison Pill / Corrupt"| DLQ["Produce to cdc.dlq\n+ Increment DLQ Metric"]
     DESER -->|"Valid Event"| BRONZE["1. Append to Iceberg Bronze\n(retail_bronze.table)"]
     BRONZE --> GUARD["2. Deduplicate Batch & Check Silver LSN Guard\n(Compare incoming source_lsn & op vs Silver state)"]
     GUARD -->|"Stale LSN / Snapshot behind Live"| SKIP["Skip Mutation\n(Increment skipped metric)"]
     GUARD -->|"Newer source_lsn"| SILVER["3. Atomic Iceberg v2 RowDelta\n(Position Delete old row + Write new Parquet row)"]
-    DLQ & SKIP & SILVER --> COMMIT["4. Kafka commitSync()"]
+    TOMB & DLQ & SKIP & SILVER --> COMMIT["4. Kafka commitSync()"]
 ```
 
 #### LSN Guard & Incremental Snapshot Precedence Rules
 Every row in `retail_silver.<table>` tracks `source_lsn` (`BIGINT`), `source_op` (`STRING`: `c`/`u`/`d`/`r`), `source_ts_ms` (`BIGINT`), `is_deleted` (`BOOLEAN`), and `deleted_at` (`TIMESTAMP`).
-1. **Within-Batch Coalescing:** Events for the same PK within a micro-batch are ordered by `(source_lsn ASC, wal_sequence ASC)`. Live streaming ops (`c`/`u`/`d`) always supersede snapshot reads (`r`) if LSNs are equal or if the live event arrived at a newer LSN.
+1. **Within-Batch Coalescing:** Events for the same PK within a micro-batch are ordered by `(source_lsn ASC, source.sequence ASC)` (Debezium's `source.sequence` = `[lastCommitLsn, lsn]`). Live streaming ops (`c`/`u`/`d`) always supersede snapshot reads (`r`) if LSNs are equal or if the live event arrived at a newer LSN.
 2. **Cross-Batch Silver LSN Guard:** Before committing Silver `RowDelta`, `cdc-sink` checks the existing Silver `source_lsn` for each affected PK (cached per partition/table and verified against the current Iceberg snapshot):
-   - If `existing.source_lsn >= incoming.source_lsn`: **skip** (`skipped_duplicate_lsn` if equal; `skipped_snapshot_behind_live` if `op == 'r'` and live row exists). Target Silver state remains unchanged.
+   - If `existing.source_lsn >= incoming.source_lsn`: **skip** (`skipped_duplicate_lsn` if equal; `skipped_snapshot_behind_live` if `op == 'r'` and the existing row's `source_op` is `c`/`u`/`d`). Target Silver state remains unchanged.
    - If `incoming.source_lsn > existing.source_lsn` (or PK not yet in Silver):
      - For `c`/`u`/`r`: write new Parquet row (`is_deleted = false`) and emit a v2 Position Delete for the old file+row offset (if an existing row was present).
      - For `d`: write soft-delete Parquet row (`is_deleted = true`, `deleted_at = event_ts`, `source_lsn = incoming.source_lsn`) + Position Delete of old row, preserving the delete LSN against future replays.
 3. **Cross-Topic Tolerance:** Silver Iceberg tables enforce no cross-table foreign keys, preventing transient parent/child arrival skew between `orders`, `products`, `order_items`, and `price_changes` from failing batches.
+> **Decision D16 — pure LSN rule for snapshot reads:** An incremental-snapshot read (`r`) is treated like any other event: it is applied when `incoming.source_lsn > existing.source_lsn` and skipped otherwise. Debezium stamps snapshot chunks with the current stream position, so an `r` row with a higher LSN reflects the database state at or after the live row it replaces and can never be older. `skipped_snapshot_behind_live` counts only `r` events with `source_lsn ≤` the existing row's LSN where the existing row came from a live op (`c`/`u`/`d`). Rule 1's within-batch tie-break (live op wins at equal LSN) still applies.
+
 4. **Failure Atomicity:** If MinIO or `iceberg-rest` fails mid-commit, Iceberg discards the uncommitted snapshot and Kafka offsets are **not** committed—causing `cdc-sink` to replay cleanly upon recovery without data loss or duplication.
 
 ---
@@ -138,42 +145,46 @@ Every row in `retail_silver.<table>` tracks `source_lsn` (`BIGINT`), `source_op`
 Every HTTP request passes through an ordered Spring Boot filter/interceptor chain:
 1. **`CorrelationIdFilter`:** Extracts or generates `X-Correlation-Id` (UUID), binds it to SLF4J MDC and a bounded per-request in-memory `RequestLogBuffer` (max 50 structured entries).
 2. **`JwtAuthenticationFilter` (Spring Security OAuth2):** Validates RS256 signature, issuer, expiry, and required scopes (`cdc:read`, `cdc:write`, `cdc:admin`) against `oauth2-server` JWKS.
-3. **`IdempotencyFilter`:** Applied to all `POST`/`PUT`/`PATCH`/`DELETE` endpoints. Requires `Idempotency-Key` header (Request ID). Computes SHA-256 hash of `(method, path, canonicalBody)` and stores state (`IN_PROGRESS` / `COMPLETED`) in `postgres-control-plane` (`idempotency_records` table, 24h TTL):
+3. **`IdempotencyFilter`:** Applied to all `POST`/`PUT`/`PATCH`/`DELETE` endpoints except the Alertmanager webhook (see below). Requires `Idempotency-Key` header (Request ID). Keys are scoped per authenticated client: the record key is `(client_id from the JWT, Idempotency-Key)`, so one client can never replay or block another client's request. Computes SHA-256 hash of `(method, path, canonicalBody)` and stores state (`IN_PROGRESS` / `COMPLETED`) in `postgres-control-plane` (`idempotency_records` table, 24h TTL):
    - New key → executes request, persists status + serialized body, returns response.
    - Same key + same hash (`COMPLETED`) → replays stored status & body immediately (with `X-Idempotency-Replayed: true`).
    - Same key + different hash or `IN_PROGRESS` → returns `409 Conflict` using the uniform error envelope.
+   - **Webhook exception:** `POST /api/v1/alerts/webhook` bypasses `JwtAuthenticationFilter` and `IdempotencyFilter`; it is served by a separate `SecurityFilterChain` without the OAuth2 resource server, and `AlertWebhookVerifier` instead checks the `Authorization: WebhookSecret <secret>` shared secret (constant-time) and deduplicates on a hash of `groupKey` + `status` + each alert's `fingerprint`/`startsAt` (AGENTS.md §3.3 exception).
 4. **`GlobalExceptionHandler` (`@RestControllerAdvice`):** Catches all `4xx`/`5xx` exceptions and emits the uniform JSON envelope:
    - `errorCode`, `message`, `logs` (bounded breadcrumb entries from `RequestLogBuffer`), `logsDump` (always-present redacted diagnostic summary scrubbed via `LogSanitizer` to strip `Authorization` headers, JWTs, passwords, and PII patterns).
 
 ### 6.2 Schema Evolution Architecture (Expand-and-Contract)
 1. **Compatible Evolution (`BACKWARD` / `FULL`):**
-   - Step A: Apply additive Iceberg schema change (`table.updateSchema().addColumn(...)` via `control-plane-api` / migration job).
+   - Step A: Apply additive Iceberg schema change (`table.updateSchema().addColumn(...)`) with the `traffic-generator schema-evolve` CLI, which talks to `iceberg-rest` (the REST catalog server writes the new metadata file using its own `iceberg_rest_catalog` MinIO account). `control-plane-api` has no Iceberg access.
    - Step B: Execute `ALTER TABLE ... ADD COLUMN ...` on `postgres-source`.
    - Step C: Debezium registers new Avro schema version; Schema Registry validates compatibility; `cdc-sink` reads new field seamlessly without restarting.
-2. **Incompatible Evolution Verification:** Attempting a breaking change (e.g., dropping a non-defaulted required field under `BACKWARD`, or removing a field under `FORWARD` / `*_TRANSITIVE`) is rejected by Schema Registry (`409` Incompatible Schema), proving compatibility enforcement across `BACKWARD`, `FORWARD`, `FULL`, `NONE`, and `*_TRANSITIVE` modes.
+2. **Incompatible Evolution Verification:** A candidate breaking schema (e.g., dropping a non-defaulted required field under `BACKWARD`, or removing a field under `FORWARD` / `*_TRANSITIVE`) is submitted to `POST /api/v1/schemas/{subject}/compatibility-check`, which calls Schema Registry's compatibility API and returns `422 SCHEMA_INCOMPATIBLE`, proving enforcement across `BACKWARD`, `FORWARD`, `FULL`, `NONE`, and `*_TRANSITIVE` modes.
+   - Breaking DDL is never applied to the live source in experiments: Schema Registry would reject Debezium's registration with its native `409`, and the connector task would move to `FAILED` (triggering `CdcConnectorDown`; see [debugging.md Runbook E](debugging.md)).
 
 ---
 
 ## 7. Memory & JVM Sizing Architecture (≤ 8,192 MiB)
 
-To stay comfortably inside the **7,296 MiB** configured sum on a 24 GB Mac (Colima), every JVM service uses explicit heap caps, `-XX:+ExitOnOutOfMemoryError`, and G1GC tuning (`-XX:+UseG1GC` with bounded metaspace `-XX:MaxMetaspaceSize`):
+To stay comfortably inside the **7,296 MiB** configured sum on a 24 GB Mac (Colima), **every** JVM container declares all four mandatory flags — `-Xms`, `-Xmx`, `-XX:MaxMetaspaceSize`, `-XX:+ExitOnOutOfMemoryError` — plus `-XX:+UseG1GC`, exactly as listed below (enforced by Phase 3 `compose-budget.sh`). Confluent images take heap flags via `*_HEAP_OPTS` and the remaining flags via `*_JVM_PERFORMANCE_OPTS` (`KAFKA_*` for ZooKeeper, Kafka, and Connect; `SCHEMA_REGISTRY_*` for Schema Registry); all other Java images use `JAVA_OPTS` (or the image's documented equivalent).
+
+The Prometheus JMX exporter runs as an in-process `-javaagent` (no extra container) on the JVMs that lack a native Prometheus endpoint (`kafka-1..3`, `connect-1..3`, `schema-registry`); its footprint is inside each container's `mem_limit` and covered by the heap/metaspace values below. ZooKeeper uses its built-in Prometheus metrics provider (`metricsProvider.className=org.apache.zookeeper.metrics.prometheus.PrometheusMetricsProvider`).
 
 | Service | Container `mem_limit` | JVM / Engine Memory Tuning |
 |---|---:|---|
-| `zookeeper-1..3` (each) | 192 MiB | `JVMFLAGS="-Xms96m -Xmx128m"` |
-| `kafka-1..3` (each) | 512 MiB | `KAFKA_HEAP_OPTS="-Xms256m -Xmx320m"` |
-| `connect-1..3` (each) | 512 MiB | `KAFKA_HEAP_OPTS="-Xms256m -Xmx320m"` |
-| `schema-registry` | 320 MiB | `SCHEMA_REGISTRY_HEAP_OPTS="-Xms128m -Xmx192m"` |
-| `cdc-sink` | 512 MiB | `JAVA_OPTS="-Xms224m -Xmx320m -XX:MaxMetaspaceSize=96m"` |
-| `control-plane-api` | 384 MiB | `JAVA_OPTS="-Xms160m -Xmx224m -XX:MaxMetaspaceSize=96m"` |
+| `zookeeper-1..3` (each) | 192 MiB | `-Xms96m -Xmx128m -XX:MaxMetaspaceSize=32m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC` |
+| `kafka-1..3` (each) | 512 MiB | `-Xms256m -Xmx320m -XX:MaxMetaspaceSize=64m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC` |
+| `connect-1..3` (each) | 512 MiB | `-Xms256m -Xmx304m -XX:MaxMetaspaceSize=96m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC` (Debezium + Avro converter classes need the larger metaspace) |
+| `schema-registry` | 320 MiB | `-Xms128m -Xmx192m -XX:MaxMetaspaceSize=64m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC` |
+| `cdc-sink` | 512 MiB | `-Xms224m -Xmx320m -XX:MaxMetaspaceSize=96m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC` |
+| `control-plane-api` | 384 MiB | `-Xms160m -Xmx224m -XX:MaxMetaspaceSize=96m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC` |
 | `postgres-source` | 384 MiB | `shared_buffers=96MB`, `work_mem=4MB`, `max_connections=60` |
 | `postgres-control-plane` | 256 MiB | `shared_buffers=64MB`, `work_mem=4MB`, `max_connections=50` |
-| `minio` | 256 MiB | Single-node local volume `/data` |
-| `iceberg-rest` | 256 MiB | `JAVA_OPTS="-Xms96m -Xmx160m"` |
-| `oauth2-server` | 192 MiB | `JAVA_OPTS="-Xms64m -Xmx128m"` |
+| `minio` | 256 MiB | Single-node local volume `/data`; image pinned by digest (community distribution is no longer actively published; re-verify on each pin bump) |
+| `iceberg-rest` | 256 MiB | `-Xms96m -Xmx160m -XX:MaxMetaspaceSize=64m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC` |
+| `oauth2-server` | 192 MiB | `-Xms64m -Xmx112m -XX:MaxMetaspaceSize=48m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC` |
 | `prometheus` | 384 MiB | `--storage.tsdb.retention.time=24h --storage.tsdb.retention.size=1GB` |
 | `alertmanager` | 128 MiB | Native Go binary |
 | `grafana` | 256 MiB | Provisioned dashboards, SQLite state |
 | `postgres-exporter`, `kafka-exporter` (each) | 96 MiB | Native Go binaries |
-| `traffic-generator` | 128 MiB | `JAVA_OPTS="-Xms48m -Xmx80m"` |
-| **Total Ceiling (22 containers)** | **7,296 MiB** | **896 MiB headroom under 8,192 MiB limit** |
+| `traffic-generator` (profile `load`) | 128 MiB | `-Xms48m -Xmx80m -XX:MaxMetaspaceSize=32m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC` |
+| **Total Ceiling (22 core + `traffic-generator` on-demand)** | **7,296 MiB** (7,168 MiB core) | **896 MiB headroom under 8,192 MiB limit** with the `load` profile active |

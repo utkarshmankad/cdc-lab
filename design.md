@@ -49,7 +49,7 @@ All dashboards are provisioned automatically as code via Grafana provisioning (`
 #### Row 2 — Freshness & Throughput (`y=4, h=8`)
 | Panel | Type | Metric / PromQL | Visual Details |
 |---|---|---|---|
-| **End-to-End Freshness Percentiles (`p50`, `p95`, `p99`) & Heartbeat Lag** | Time Series (`w=12`) | `histogram_quantile(0.50/0.95/0.99, sum(rate(cdc_end_to_end_freshness_seconds_bucket[1m])) by (le))` and `max(cdc_heartbeat_freshness_seconds)` | Logarithmic/linear toggle; red dashed threshold line at `300s` (5 min); experiment annotations overlaid. |
+| **End-to-End Freshness Percentiles (`p50`, `p95`, `p99`) & Heartbeat Lag** | Time Series (`w=12`) | `histogram_quantile(0.50/0.95/0.99, sum(rate(cdc_end_to_end_freshness_seconds_bucket[1m])) by (le))` and heartbeat staleness `time() - max(last_over_time(cdc_sink_heartbeat_last_source_ts_seconds[1h]))` (keeps rising when no events flow, where the histogram has no data) | Logarithmic/linear toggle; red dashed threshold line at `300s` (5 min); experiment annotations overlaid. |
 | **CDC Event Throughput by Table & Op** | Stacked Bar / Time Series (`w=12`) | `sum by (table, op) (rate(cdc_sink_events_processed_total{table=~"$table"}[1m]))` | Breaks out `c` (create), `u` (update), `d` (soft-delete), `r` (incremental snapshot read) across retail tables + `cdc_heartbeat`. |
 
 #### Row 3 — WAL Retention, Lag & Alert Timeline (`y=12, h=8`)
@@ -61,7 +61,7 @@ All dashboards are provisioned automatically as code via Grafana provisioning (`
 #### Row 4 — Iceberg Silver LSN Guard & Firing Alerts (`y=20, h=8`)
 | Panel | Type | Metric / PromQL | Visual Details |
 |---|---|---|---|
-| **Silver LSN Guard Outcomes (Idempotency & Snapshot Safety)** | Time Series (`w=12`) | `sum by (outcome) (rate(cdc_sink_silver_apply_total[1m]))` where `outcome ∈ {upserted, soft_deleted, skipped_duplicate_lsn, skipped_snapshot_behind_live, dlq_routed}` | Explicitly proves during Experiment #4 (Incremental Snapshot + Live Writes) that stale `op='r'` reads are `skipped_snapshot_behind_live` rather than overwriting live writes. |
+| **Silver LSN Guard Outcomes (Idempotency & Snapshot Safety)** | Time Series (`w=12`) | `sum by (outcome) (rate(cdc_sink_silver_apply_total[1m]))` where `outcome ∈ {upserted, soft_deleted, skipped_duplicate_lsn, skipped_snapshot_behind_live, dlq_routed}` | Explicitly proves during Experiment #4 (Incremental Snapshot + Live Writes) that stale `op='r'` reads are `skipped_snapshot_behind_live` rather than overwriting live writes (pure LSN rule, Decision D16 in [architecture.md §4.2](architecture.md): only `r` events at or below a live row's LSN are skipped). |
 | **Active Firing & Pending Alerts** | Alert List / State Timeline (`w=12`) | `ALERTS{alertname=~"CdcConnectorDown|CdcFreshnessP95Breach|CdcWalRetentionHigh"}` | Displays `inactive`, `pending`, and `firing` timelines for all 3 mandatory alerts. |
 
 ---
@@ -81,7 +81,7 @@ All dashboards are provisioned automatically as code via Grafana provisioning (`
 #### Row 2 — Kafka Connect Distributed Workers (`y=4, h=8`)
 | Panel | Type | Metric / PromQL | Visual Details |
 |---|---|---|---|
-| **Worker Task Ownership & Failover Timeline** | State Timeline (`w=12`) | `sum by (instance) (kafka_connect_worker_task_count)` | Visually highlights when `connect-1`, `connect-2`, or `connect-3` crashes (`0` tasks) and surviving workers absorb the Debezium task during Experiment #2. |
+| **Worker Task Ownership & Failover Timeline** | State Timeline (`w=12`) | `sum by (worker) (cdc_connect_worker_task_count)` | Visually highlights when `connect-1`, `connect-2`, or `connect-3` crashes (`0` tasks) and surviving workers absorb the Debezium task during Experiment #2. |
 | **Connect Rebalances & Task State** | Time Series (`w=12`) | `rate(kafka_connect_worker_rebalance_completed_total[1m])` & `kafka_connect_connector_task_status` | Shows rebalance duration and connector pause/resume transitions. |
 
 #### Row 3 — Broker I/O & Schema Registry Evolution (`y=12, h=8`)
@@ -123,9 +123,34 @@ All three mandatory Prometheus alert rules are surfaced in **Alertmanager**, Gra
 
 | Alert Name | Severity | Expression Summary | `for` Duration | Recovery Visualized |
 |---|---|---|---|---|
-| `CdcConnectorDown` | `critical` | `cdc_connect_connector_status{connector="retail-pg-source"} < 1` or `cdc_connect_task_failed_count > 0` | `1m` | Resolves when connector + task return to `RUNNING (1)` |
-| `CdcFreshnessP95Breach` | `critical` | `histogram_quantile(0.95, sum(rate(cdc_end_to_end_freshness_seconds_bucket[5m])) by (le)) > 300` | `1m` | Driven continuously by `cdc_heartbeat` + retail events; resolves when `p95 <= 300s` |
+| `CdcConnectorDown` | `critical` | `cdc_connect_connector_status{connector="retail-pg-source"} < 1` or `cdc_connect_task_failed_count > 0` or `absent(cdc_connect_connector_status{connector="retail-pg-source"})` | `1m` | Resolves when connector + task return to `RUNNING (1)` |
+| `CdcFreshnessP95Breach` | `critical` | `(histogram_quantile(0.95, sum(rate(cdc_end_to_end_freshness_seconds_bucket[5m])) by (le)) > 300) or ((time() - max(last_over_time(cdc_sink_heartbeat_last_source_ts_seconds[1h]))) > 300) or absent_over_time(cdc_sink_heartbeat_last_source_ts_seconds[1h])` | `1m` | The histogram term covers slow-but-flowing pipelines; the staleness term fires when events stop entirely (connector or sink outage), where the histogram returns no data; the `absent_over_time` term covers a sink down for > 1h or never started. Resolves when p95 ≤ 300s **and** a heartbeat newer than 300s has been committed |
 | `CdcWalRetentionHigh` | `critical` | `pg_replication_slot_wal_retained_bytes{slot_name="debezium_retail_slot"} > 1073741824` | `1m` | Resolves once connector consumes backlog & advances `confirmed_flush_lsn` |
 
+### Evaluation Timing
+- `infra/prometheus/prometheus.yml` sets `scrape_interval: 15s` and `evaluation_interval: 15s`. With `for: 1m`, an alert reaches `firing` ≈ 75–105 s after its condition becomes true; experiments hold a fault for ≥ 3 minutes before asserting `firing` ([testing.md §8](testing.md)).
+- `CdcWalRetentionHigh` cannot be reached by retail traffic alone within an experiment window; Experiment #1 uses the `wal_ballast` load ([database.md §2.3](database.md)).
+
 ### Alertmanager Verification Receiver
-- Alertmanager routes firing/resolved alert payloads to a local webhook endpoint on `control-plane-api` (or lightweight webhook logger) so automated experiment tests and the Control-Plane audit trail can assert exact alert fire/resolve timestamps alongside Grafana screenshots/panel states.
+- Alertmanager routes firing/resolved alert payloads to `POST /api/v1/alerts/webhook` on `control-plane-api` (authenticated with the `WebhookSecret` shared secret, [security.md §2.2](security.md)) so automated experiment tests and the Control-Plane audit trail can assert exact alert fire/resolve timestamps alongside Grafana screenshots/panel states.
+
+---
+
+## 8. Metric Ownership (Who Exports Every Metric Used Above)
+
+Every metric referenced in dashboards or alert rules MUST have exactly one owner below. A milestone that adds a panel or rule adds its metric here first.
+
+| Metric (prefix) | Exporter / Owner | Mechanism |
+|---|---|---|
+| `cdc_end_to_end_freshness_seconds_*`, `cdc_sink_heartbeat_last_source_ts_seconds`, `cdc_sink_events_processed_total`, `cdc_sink_silver_apply_total`, `cdc_sink_dlq_records_total`, `cdc_sink_tombstones_skipped_total`, `cdc_sink_iceberg_commit_duration_seconds_*` | `cdc-sink` | Micrometer → `/metrics` (Prometheus registry) |
+| `cdc_connect_connector_status` (`1`/`0`/`-1`), `cdc_connect_task_failed_count`, `cdc_connect_worker_task_count{worker}` | `control-plane-api` `ConnectStatusPoller` | Polls Connect REST `/connectors/{name}/status` every 15s (with the same worker failover list); exported via `/actuator/prometheus`. If the API itself is down, `CdcConnectorDown` uses `absent(cdc_connect_connector_status)` as an additional `or` term |
+| `cdc_experiment_active{experiment}`, `control_plane_idempotency_total`, `http_server_requests_seconds_*` | `control-plane-api` | Micrometer → `/actuator/prometheus` |
+| `cdc_snapshot_rows_scanned_total`, `cdc_snapshot_active` | Debezium (in `connect-1..3`) | JMX exporter javaagent rules renaming Debezium `debezium.postgres:type=connector-metrics,context=snapshot` MBeans |
+| `kafka_server_*`, `kafka_controller_*` | `kafka-1..3` | JMX exporter javaagent ([architecture.md §7](architecture.md)) |
+| `kafka_connect_worker_rebalance_*`, `kafka_connect_connector_task_status` | `connect-1..3` | JMX exporter javaagent |
+| `schema_registry_*` | `schema-registry` | JMX exporter javaagent |
+| ZooKeeper metrics, `up{job="zookeeper"}` | `zookeeper-1..3` | Built-in `PrometheusMetricsProvider` (port 7000) |
+| `kafka_consumergroup_lag` | `kafka-exporter` | Native |
+| `pg_replication_slot_wal_retained_bytes{slot_name}` | `postgres-exporter` | **Custom query** in `infra/postgres-exporter/queries.yaml`: `SELECT slot_name, pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn) AS wal_retained_bytes FROM pg_replication_slots` |
+| `minio_bucket_usage_total_bytes` | `minio` | Native `/minio/v2/metrics/cluster` (bearer token generated at startup, from `.env`) |
+| `jvm_memory_*`, `process_resident_memory_bytes` | Java services | Micrometer (own services) / JMX exporter (Confluent services) |

@@ -14,9 +14,10 @@ Based on [specs.md](specs.md) and [architecture.md](architecture.md), `cdc-lab` 
 ## 2. Source Retail Database (`postgres-source`)
 
 ### 2.1 Logical Replication Configuration
-- `wal_level = logical`, `max_replication_slots = 4`, `max_wal_senders = 4`.
+- `wal_level = logical`, `max_replication_slots = 4`, `max_wal_senders = 4`, `max_slot_wal_keep_size = -1` (unlimited, so the slot genuinely retains WAL during outages and `CdcWalRetentionHigh` is observable; the `postgres-source` data volume must therefore have ≥ 5 GiB free).
 - Publication: `CREATE PUBLICATION cdc_retail_pub FOR TABLE products, orders, order_items, price_changes, debezium_signal, cdc_heartbeat;`
 - Replication Slot: `debezium_retail_slot` using the built-in `pgoutput` decoder.
+- `wal_ballast` is deliberately **not** in the publication (experiment-only WAL generator; see §2.3).
 - `REPLICA IDENTITY FULL` is set on the 4 retail tables (`products`, `orders`, `order_items`, `price_changes`) so Debezium captures full `before` images on updates/deletes; `REPLICA IDENTITY DEFAULT` is used on `debezium_signal` and `cdc_heartbeat`.
 
 ### 2.2 Entity-Relationship Diagram
@@ -140,6 +141,11 @@ erDiagram
    - `seq BIGINT NOT NULL DEFAULT 0`
    - Updated by Debezium `heartbeat.action.query` every 15s so `p95` freshness remains measurable during idle periods.
 
+7. **`wal_ballast`** (Experiment-only WAL generator, **excluded from `cdc_retail_pub`**)
+   - `id BIGSERIAL PRIMARY KEY`
+   - `filler TEXT NOT NULL` (≈ 4 KiB of random synthetic text per row)
+   - Churned (`INSERT` then `DELETE`) by `scripts/experiments/wal-ballast.sh` while the connector is paused, generating > 1 GiB of retained WAL without emitting any CDC events. Only `traffic_gen_user` may write it.
+
 ---
 
 ## 3. Target Apache Iceberg Lakehouse (`retail_bronze` & `retail_silver`)
@@ -211,8 +217,8 @@ erDiagram
 
     cdc_sources {
         uuid source_id PK
-        varchar name UK
-        varchar connector_name UK
+        varchar name "UK where status <> DELETED"
+        varchar connector_name "UK where status <> DELETED"
         varchar db_host
         int db_port
         varchar db_name
@@ -220,10 +226,11 @@ erDiagram
         varchar publication_name
         text table_include_list
         varchar status
-        jsonb config_json
+        jsonb config_json "no credentials; placeholders only"
         varchar created_by
         timestamptz created_at
         timestamptz updated_at
+        timestamptz deleted_at
     }
 
     snapshot_requests {
@@ -250,6 +257,7 @@ erDiagram
     }
 
     idempotency_records {
+        varchar client_id PK "composite PK with idempotency_key"
         varchar idempotency_key PK
         varchar request_method
         varchar request_path
@@ -273,6 +281,7 @@ erDiagram
 
     alert_events {
         uuid alert_event_id PK
+        char dedup_hash UK "SHA-256 of groupKey+status+fingerprint+startsAt"
         varchar alert_name
         varchar status
         varchar severity
@@ -282,13 +291,36 @@ erDiagram
         timestamptz ends_at
         timestamptz received_at
     }
+
+    dlq_events {
+        uuid dlq_event_id PK
+        varchar kafka_topic
+        int kafka_partition
+        bigint kafka_offset
+        varchar source_topic
+        int source_partition
+        bigint source_offset
+        varchar error_class
+        text sanitized_reason
+        varchar correlation_id
+        timestamptz failed_at
+        timestamptz indexed_at
+    }
 ```
 
+- `cdc_sources`: uniqueness of `name` and `connector_name` is enforced by **partial** unique indexes (`WHERE status <> 'DELETED'`) so a deleted source's names can be re-registered. `config_json` stores the generated connector config with secrets only as config-provider placeholders (`${env:...}`).
+- `idempotency_records`: primary key `(client_id, idempotency_key)`; `client_id` comes from the validated JWT.
+- `dlq_events`: written only by the API's DLQ indexer (consumer group `control-plane-dlq-indexer`) from `cdc.dlq`; unique on `(kafka_topic, kafka_partition, kafka_offset)` so re-consumption is idempotent; never stores raw payloads.
+
 ### 4.2 Cursor Pagination & Retention Indexes (`control_plane` DB)
-Every collection queried by cursor pagination (`GET /api/v1/sources`, `GET /api/v1/sources/{id}/snapshots`, `GET /api/v1/audits`, `GET /api/v1/experiments`, `GET /api/v1/alerts`) is backed by a deterministic descending composite B-tree index `(created_at DESC, <pk> DESC)` (or `(requested_at DESC, snapshot_id DESC)` / `(received_at DESC, alert_event_id DESC)`):
+Every collection queried by cursor pagination (`GET /api/v1/sources`, `GET /api/v1/sources/{id}/snapshots`, `GET /api/v1/audits`, `GET /api/v1/experiments`, `GET /api/v1/alerts`, `GET /api/v1/dlq`) is backed by a deterministic descending composite B-tree index `(created_at DESC, <pk> DESC)` (or `(requested_at DESC, snapshot_id DESC)` / `(received_at DESC, alert_event_id DESC)`):
 - `idx_cdc_sources_cursor ON cdc_sources (created_at DESC, source_id DESC)`
 - `idx_snapshot_requests_cursor ON snapshot_requests (source_id, requested_at DESC, snapshot_id DESC)`
 - `idx_audit_events_cursor ON connector_audit_events (created_at DESC, audit_id DESC)`
 - `idx_experiment_runs_cursor ON experiment_runs (started_at DESC, experiment_id DESC)`
 - `idx_alert_events_cursor ON alert_events (received_at DESC, alert_event_id DESC)`
+- `idx_dlq_events_cursor ON dlq_events (indexed_at DESC, dlq_event_id DESC)`
+- `uq_dlq_events_offset ON dlq_events (kafka_topic, kafka_partition, kafka_offset)` (UNIQUE)
+- `uq_cdc_sources_name_active ON cdc_sources (name) WHERE status <> 'DELETED'` (UNIQUE)
+- `uq_cdc_sources_connector_active ON cdc_sources (connector_name) WHERE status <> 'DELETED'` (UNIQUE)
 - `idx_idempotency_expires_at ON idempotency_records (expires_at)` (for scheduled TTL cleanup)

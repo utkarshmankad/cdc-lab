@@ -37,7 +37,7 @@ flowchart LR
 
 | Component | Technology | Why This Choice Was Made |
 |---|---|---|
-| **Backend & Sink** | **Java 21 LTS** + **Spring Boot 3.4** + **Maven** | Required backend language; strong static/security ecosystem (Spotless, Checkstyle, SpotBugs, FindSecBugs, JaCoCo) and native Iceberg Java SDK support. |
+| **Backend & Sink** | **Java 21 LTS** + **Spring Boot 3.x** (latest supported release, pinned at M01) + **Maven** | Required backend language; strong static/security ecosystem (Spotless, Checkstyle, SpotBugs, FindSecBugs, JaCoCo) and native Iceberg Java SDK support. |
 | **Target Lakehouse** | **Apache Iceberg v2** + **MinIO (S3)** + **Iceberg REST Catalog** + **DuckDB CLI** | Chosen over Snowflake and Athena (cloud-only SaaS with no local Docker runtime). Runs 100% locally in Docker Compose with columnar Parquet files, ACID snapshots, v2 row-level deletes/upserts, field-ID schema evolution, and Medallion deduplication. |
 | **Source & Control DB** | **PostgreSQL 16** (2 isolated instances) | Native `pgoutput` logical decoding on `postgres-source`; dedicated `postgres-control-plane` DB keeps Flyway-managed API/idempotency/Iceberg catalog metadata cleanly separated. |
 | **HA Streaming** | **ZooKeeper (3x)** + **Kafka (3x)** + **Kafka Connect (3x)** | True HA quorum and replication (`RF=3`, `minISR=2`, `unclean.leader.election.enable=false`) enabling real 1-node crash/rebalance experiments inside ≤ 8 GiB. |
@@ -95,7 +95,9 @@ docker stats --no-stream   # Verify total container memory <= 8,192 MiB
 
 ### Step 4: Obtain an OAuth2 Token & Register the Source Connector
 ```bash
+# Host header makes the token's `iss` match the issuer the API validates (http://oauth2-server:8085/default)
 TOKEN=$(curl -s -X POST http://localhost:8085/default/token \
+  -H "Host: oauth2-server:8085" \
   -d "grant_type=client_credentials&client_id=cdc-operator&client_secret=operator-secret&scope=cdc:read cdc:write" \
   | jq -r .access_token)
 
@@ -116,7 +118,7 @@ curl -X POST http://localhost:8080/api/v1/sources \
 ---
 
 ## 5. Controlled Failure Experiments & Performance Test
-Run automated experiments from `scripts/experiments/` (see [testing.md](testing.md) for pass/fail criteria):
+Start the on-demand load generator first (`docker compose --profile load up -d traffic-generator`), then run automated experiments from `scripts/experiments/` (see [testing.md](testing.md) for pass/fail criteria):
 1. `connector-outage.sh` — Pause/break source connectivity, verify `CdcConnectorDown` & WAL growth, recover cleanly.
 2. `worker-crash.sh` — `docker kill connect-1`, verify 3-worker Connect rebalance onto `connect-2`/`connect-3`.
 3. `schema-evolution.sh` — Verify `BACKWARD`/`FORWARD`/`FULL`/`NONE`/`*_TRANSITIVE` modes + Iceberg expand-and-contract DDL.

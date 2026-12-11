@@ -7,10 +7,10 @@ This document defines the multi-layered testing strategy for `cdc-lab`, mapped d
 | CI Phase | Verification Type | Scope & Enforcement |
 |---|---|---|
 | **Phases 1–3** | State, PR hygiene, Repo guards | Verify clean diff, conventional commits, zero secrets/PII in code or fixtures |
-| **Phase 4–5** | Format, Style, Build & Compile | Spotless + Checkstyle + Java 21 compilation across all Maven modules |
+| **Phase 4–5** | Format, Style, Config Lint, Build & Compile | Spotless + Checkstyle + `shellcheck`/`bats` + `promtool`/`amtool`/`docker compose config` + Java 21 compilation across all Maven modules |
 | **Phase 6** | **Unit Tests** | Fast, isolated JUnit 5 / Mockito / AssertJ tests (no Docker) |
 | **Phase 7** | **Integration Tests** | Testcontainers (`postgres:16`, Kafka, Schema Registry, MinIO/Iceberg) per module |
-| **Phase 8** | **Contract & Schema Check** | OpenAPI spec parity against [api.md](api.md) + Avro compatibility matrix checks |
+| **Phase 8** | **Contract & Schema Check** | Generated OpenAPI vs committed `contracts/openapi.yaml` (and error-catalogue parity with [api.md](api.md)) + Avro compatibility matrix checks |
 | **Phases 9–12** | Static analysis, CodeQL, CVEs, Image scan | SpotBugs + FindSecBugs, CodeQL, dependency scan, container build & scan |
 | **Phase 13** | **Coverage Gate** | JaCoCo **≥ 80%** minimum line & branch coverage |
 | **Phase 14** | **Smoke Test** | Docker Compose stack startup + end-to-end CDC & observability sanity check |
@@ -26,8 +26,8 @@ Executed via `mvn test`. Must run offline without Docker or external containers.
 | Module | Required Unit Test Suites |
 |---|---|
 | `common-observability` | `LogSanitizerTest` (Bearer tokens, JWTs, passwords, JDBC URLs redacted), `RequestLogBufferTest` (50-entry bound, correlation ID isolation), `ErrorResponseSerializationTest` (`{errorCode, message, logs, logsDump}` contract). |
-| `cdc-sink` | `SilverLsnGuardTest` (monotonic `source_lsn` acceptance/skip, duplicate replay idempotency, incremental snapshot `op='r'` NEVER overwriting live `c`/`u`/`d`, soft-delete `is_deleted=true` LSN retention), `BatchCoalescerTest` (same-PK ordering within micro-batch), `DlqRouterTest` (corrupt Avro payload isolation + offset advance). |
-| `control-plane-api` | `IdempotencyServiceTest` (SHA-256 request hash match/replay, payload mismatch `409`, in-flight `409`, missing key `400`), `CursorCodecTest` (encode/decode/tamper rejection `400`), `ScopeAuthorizationTest` (`cdc-reader`, `cdc-operator`, `cdc-admin` RBAC rules), `SourceValidationTest` (SSRF host/port allowlist). |
+| `cdc-sink` | `SilverLsnGuardTest` (monotonic `source_lsn` acceptance/skip, duplicate replay idempotency, incremental snapshot `op='r'` NEVER overwriting live `c`/`u`/`d`, soft-delete `is_deleted=true` LSN retention), `BatchCoalescerTest` (same-PK ordering within micro-batch), `DlqRouterTest` (corrupt Avro payload isolation + offset advance), `TombstoneHandlingTest` (null-value records skipped and counted, never sent to `cdc.dlq`, offsets still advance), `HeartbeatStalenessGaugeTest` (`cdc_sink_heartbeat_last_source_ts_seconds` updated only after Silver commit). |
+| `control-plane-api` | `IdempotencyServiceTest` (SHA-256 request hash match/replay, payload mismatch `409`, in-flight `409`, missing key `400`, same key from two different `client_id`s treated as independent requests), `CursorCodecTest` (encode/decode/tamper rejection `400`), `ScopeAuthorizationTest` (`cdc-reader`, `cdc-operator`, `cdc-admin` RBAC rules), `SourceValidationTest` (SSRF host/port allowlist), `ConnectorConfigBuilderTest` (`topic.prefix=cdc`, `public.debezium_signal` in `table.include.list`, `signal.data.collection`, `tombstones.on.delete=false`, `publication.autocreate.mode=disabled`, DB password only as `${env:...}` placeholder), `AlertWebhookVerifierTest` (valid/missing/wrong `WebhookSecret`, `Bearer` JWT rejected on this path, `groupKey` dedup). |
 | `traffic-generator` | `RetailWorkloadModelTest` (deterministic SKU/order/price-change distribution, 5x flash-sale burst multiplier, synthetic non-PII validation). |
 
 ---
@@ -38,21 +38,21 @@ Executed via `mvn verify -Pintegration` using **Testcontainers** so CI PR builds
 
 1. **Control-Plane API Integration (`control-plane-api`):**
    - Containers: `postgres:16-alpine` (Flyway migrations), `mock-oauth2-server` (real RS256 JWKS validation), WireMock (simulating Kafka Connect worker failover across 3 URLs & Schema Registry).
-   - Verifies: `POST /sources` -> `GET /sources` (cursor pagination across >1 page) -> `pause` -> `resume` -> `snapshots` (`debezium_signal` insert) -> `DELETE /sources` (`cdc:admin` only); `401`/`403` RBAC enforcement; `Idempotency-Key` replay & `409` conflicts; uniform `{errorCode, message, logs, logsDump}` on all `4xx`/`5xx`.
+   - Verifies: `POST /sources` -> `GET /sources` (cursor pagination across >1 page) -> `pause` -> `resume` -> `snapshots` (`debezium_signal` insert) -> `DELETE /sources` (`cdc:admin` only; connector removed, replication slot dropped, `name` re-registrable afterwards); `401`/`403` RBAC enforcement (including `403` for `cdc:write` setting compatibility `NONE`); DLQ indexer consumes a `cdc.dlq` record and `GET /api/v1/dlq` pages it; `Idempotency-Key` replay & `409` conflicts; uniform `{errorCode, message, logs, logsDump}` on all `4xx`/`5xx`.
 2. **CDC Sink & Apache Iceberg Integration (`cdc-sink`):**
    - Containers: `kafka` + `schema-registry` + `minio` + `iceberg-rest` (with Postgres JDBC catalog).
-   - Verifies: Avro event consumption -> `retail_bronze.*` append -> `retail_silver.*` Iceberg v2 merge-on-read; duplicate message replay leaves Silver unchanged; stale `op='r'` snapshot record never overwrites newer live `u`/`d`; cross-topic arrival (`order_items` before `orders`) succeeds with zero FK error; poison pill routes to `cdc.dlq` while valid subsequent records succeed; DuckDB verification query confirms exact Silver row counts & column values.
+   - Verifies: Avro event consumption -> `retail_bronze.*` append -> `retail_silver.*` Iceberg v2 merge-on-read; duplicate message replay leaves Silver unchanged; a tombstone after a delete is skipped without a DLQ record; stale `op='r'` snapshot record never overwrites newer live `u`/`d`; cross-topic arrival (`order_items` before `orders`) succeeds with zero FK error; poison pill routes to `cdc.dlq` while valid subsequent records succeed; DuckDB verification query confirms exact Silver row counts & column values.
 
 ---
 
 ## 4. Contract & Schema Verification (`Phase 8`)
 
-1. **OpenAPI Contract Check:** Generates/validates OpenAPI 3 specification from `control-plane-api` and asserts all endpoints, pagination schemas, `Idempotency-Key` header requirements, and `{errorCode, message, logs, logsDump}` error schemas match [api.md](api.md).
-2. **Avro Schema Compatibility Suite:** Automated Schema Registry test suite verifying:
-   - `BACKWARD` (default): adding optional column with default passes; deleting required column fails (`422`).
+1. **OpenAPI Contract Check:** Generates the OpenAPI 3 specification from `control-plane-api` and semantically diffs it against the committed `contracts/openapi.yaml` (all endpoints, pagination schemas, `Idempotency-Key` header requirements, `{errorCode, message, logs, logsDump}` error schemas). The `errorCode` set in `contracts/openapi.yaml` must equal the catalogue in [api.md §4](api.md).
+2. **Avro Schema Compatibility Suite:** Automated test suite run through `POST /api/v1/schemas/{subject}/compatibility-check` (which proxies Schema Registry's `POST /compatibility/subjects/{subject}/versions/latest` or `/versions` for `*_TRANSITIVE`) verifying:
+   - `BACKWARD` (default): adding optional column with default passes (`200`, `compatible: true`); deleting a required column without default fails (`422 SCHEMA_INCOMPATIBLE`).
    - `FORWARD`: deleting optional column passes; adding required column without default fails.
    - `FULL`: only mutually backward+forward changes pass.
-   - `NONE`: all valid Avro schemas accepted (`cdc-admin` only).
+   - `NONE`: all valid Avro schemas accepted (setting `NONE` requires `cdc:admin`).
    - `BACKWARD_TRANSITIVE`, `FORWARD_TRANSITIVE`, `FULL_TRANSITIVE`: compatibility checked against *all* prior versions (v1, v2, v3), catching regressions hidden between v1 and v3.
 
 ---
@@ -65,9 +65,9 @@ Executed via `mvn verify -Pintegration` using **Testcontainers** so CI PR builds
 ---
 
 ## 6. Smoke Test (`Phase 14`)
-Executed against the Docker Compose stack (full 22-container HA topology locally on Colima; Compose smoke profile or full stack in CI depending on runner memory):
+Executed against the Docker Compose stack (full 22-container HA topology both locally on Colima and in CI; reduced-replica smoke profiles are prohibited, see [.github/ci-cd-rules.md §4.2](.github/ci-cd-rules.md)):
 1. Wait for healthy status across `zookeeper-1..3`, `kafka-1..3`, `connect-1..3`, `schema-registry`, `postgres-source`, `postgres-control-plane`, `minio`, `iceberg-rest`, `oauth2-server`, `control-plane-api`, `cdc-sink`, `prometheus`, `alertmanager`, `grafana`.
-2. Obtain OAuth2 JWTs (`cdc-operator` and `cdc-reader`).
+2. Obtain OAuth2 JWTs (`cdc-operator` and `cdc-reader`) from `http://localhost:8085/default/token` with header `Host: oauth2-server:8085`, so the token `iss` equals the issuer the API validates (see [security.md §2.1](security.md)).
 3. Register `retail-pg-source` via `POST /api/v1/sources` with `Idempotency-Key`.
 4. Insert 1 product, 1 order, 1 order item, and 1 price change into `postgres-source`.
 5. Assert within 30s that `cdc-sink` committed rows to `retail_bronze.*` and `retail_silver.*` (verified via DuckDB query on MinIO/Iceberg).
@@ -91,7 +91,7 @@ Simulates steady-state retail activity followed by a **5x traffic Flash-Sale Bur
 |---|---|
 | **Steady-State `p95` End-to-End Freshness** | `< 10 seconds` (well below 300s alert threshold) |
 | **Post-Burst Lag Drain Time** | Kafka consumer lag drains to `< 50` records within `60s` of cooldown |
-| **Data Consistency (DuckDB vs `postgres-source`)** | 100% row count & latest `price_cents` parity in `retail_silver.products`, `orders`, `order_items`, `price_changes` |
+| **Data Consistency (DuckDB vs `postgres-source`)** | 100% row count (Silver rows with `is_deleted = false` vs live source rows) & latest `price_cents` parity in `retail_silver.products`, `orders`, `order_items`, `price_changes`; every source-deleted PK present in Silver with `is_deleted = true` |
 | **Control-Plane API `p95` Latency** | `< 250 ms` under concurrent status polling |
 | **Unexpected DLQ Errors** | `0` records in `cdc.dlq` |
 | **Container Stability & Memory Ceiling** | `0` OOMKills (`OOMKilled=false`); total `docker stats` memory `≤ 8,192 MiB` |
@@ -99,9 +99,9 @@ Simulates steady-state retail activity followed by a **5x traffic Flash-Sale Bur
 ---
 
 ## 8. Controlled Failure Experiments Verification Matrix
-Automated scripts in `scripts/experiments/` verify all 5 failure experiments from [specs.md](specs.md):
-1. **Connector Outage:** Pause connector for 70s under load → assert `CdcConnectorDown` alert fires + WAL retained bytes increase → resume → assert zero data loss and alert resolves.
+Automated scripts in `scripts/experiments/` verify all 5 failure experiments from [specs.md](specs.md). Alert assertions assume Prometheus `scrape_interval: 15s` and `evaluation_interval: 15s` (configured in `infra/prometheus/prometheus.yml`), so an alert with `for: 1m` fires ≈ 75–105 s after its condition becomes true.
+1. **Connector Outage:** Pause connector for **≥ 3 minutes** under load → assert `CdcConnectorDown` fires (`firing` within 120 s) + WAL retained bytes increase; while paused, run the WAL ballast load (`scripts/experiments/wal-ballast.sh`: churns `public.wal_ballast`, which is outside the publication, until retained WAL > 1.1 GiB) → assert `CdcWalRetentionHigh` fires; heartbeat staleness > 300 s → assert `CdcFreshnessP95Breach` fires → resume → assert zero data loss, slot drains, and all three alerts resolve.
 2. **Worker Crash:** `docker kill connect-1` under load → assert `connect-2`/`connect-3` rebalance task within 30s and streaming resumes with zero duplicate corruption.
-3. **Schema Evolution:** Run Iceberg `UpdateSchema` + `ALTER TABLE products ADD COLUMN category VARCHAR(64)` -> assert new rows populate `category` in Parquet; verify incompatible change fails with `422` under `BACKWARD`/`FULL_TRANSITIVE`.
-4. **Incremental Snapshot During Live Streaming:** Trigger `POST /api/v1/sources/{id}/snapshots` while `traffic-generator` rapidly updates overlapping PKs -> assert `skipped_snapshot_behind_live > 0` and Silver retains newer live values.
+3. **Schema Evolution:** Run `traffic-generator schema-evolve` (Iceberg `UpdateSchema`) + `ALTER TABLE products ADD COLUMN category VARCHAR(64)` -> assert new rows populate `category` in Parquet; verify a candidate incompatible schema is rejected by `POST /api/v1/schemas/{subject}/compatibility-check` with `422 SCHEMA_INCOMPATIBLE` under `BACKWARD` and `FULL_TRANSITIVE`. Incompatible DDL is **never** applied to `postgres-source` during the experiment: Schema Registry would reject Debezium's registration (`409`) and the connector task would move to `FAILED` (Runbook E).
+4. **Incremental Snapshot During Live Streaming:** Trigger `POST /api/v1/sources/{id}/snapshots` while `traffic-generator` rapidly updates overlapping PKs -> assert every overlapping PK in Silver equals the source's final value (DuckDB vs source), no Silver row's `source_lsn` ever decreases, and record `skipped_snapshot_behind_live` (may legitimately be `0`, since Debezium already drops chunk rows modified inside a snapshot window). The skip path itself is proven deterministically by `SilverLsnGuardTest`. Rule: pure LSN (Decision D16, [architecture.md §4.2](architecture.md)).
 5. **Sink Outage:** Stop `cdc-sink` for 60s under load -> assert Kafka lag accumulates -> restart `cdc-sink` -> assert zero offset loss, full lag drain, and LSN-guarded idempotent catch-up.

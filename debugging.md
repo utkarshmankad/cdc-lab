@@ -6,7 +6,7 @@ When any failure, alert, test failure, or outage occurs in `cdc-lab`, engineers 
 
 1. **Diagnose Before Mutating:** NEVER restart containers, purge topics, or edit configs until you have captured the current diagnostic state (Step 2 below) and formulated a **Tentative RCA**.
 2. **Prohibited First-Line Destructive Actions:**
-   - **NEVER** drop the PostgreSQL replication slot (`pg_drop_replication_slot('debezium_retail_slot')`) as an initial fix—this permanently loses unconsumed WAL changes.
+   - **NEVER** drop the PostgreSQL replication slot (`pg_drop_replication_slot('debezium_retail_slot')`) as an initial fix—this permanently loses unconsumed WAL changes. (The only sanctioned slot drop is intentional source deregistration via `DELETE /api/v1/sources/{id}`, [api.md §3.8](api.md), never as incident remediation.)
    - **NEVER** manually advance/skip Kafka consumer offsets (`kafka-consumer-groups --reset-offsets`) to silence lag without first inspecting unconsumed records and confirming data-loss policy.
    - **NEVER** delete files directly inside MinIO (`s3://cdc-lakehouse/warehouse/...`) bypassing the Iceberg REST Catalog—this corrupts Iceberg metadata pointers.
    - **NEVER** raise `docker-compose.yml` container `mem_limit` totals above **8,192 MiB**.
@@ -89,7 +89,7 @@ Before applying remediation, record a **Tentative RCA** based on the findings ga
 - **Safe Remediation:** Fix downstream Connect/Kafka blocker so `confirmed_flush_lsn` advances naturally; verify `cdc_heartbeat` updates every 15s; NEVER drop the slot unless abandoning the lab environment intentionally.
 
 ### Runbook D: `CdcFreshnessP95Breach` (`p95 > 5 min`) & Consumer Lag Spike
-- **Typical Findings:** `cdc_end_to_end_freshness_seconds` `p95 > 300s`; `kafka_consumergroup_lag{consumergroup="cdc-sink"}` climbing monotonically.
+- **Typical Findings:** `cdc_end_to_end_freshness_seconds` `p95 > 300s` **or** heartbeat staleness (`time() - cdc_sink_heartbeat_last_source_ts_seconds`) > 300s with no new freshness samples; `kafka_consumergroup_lag{consumergroup="cdc-sink"}` climbing monotonically (sink side) or flat with no new events (connector side, see Runbook A).
 - **Tentative RCA Matrix:**
   - *If `cdc-sink` logs show `ConnectException` to `minio` or `iceberg-rest`:* Target Lakehouse outage (Experiment #5) (*High confidence*).
   - *If `cdc-sink` container exited:* Sink outage or OOMKill (*High confidence*).
@@ -97,11 +97,13 @@ Before applying remediation, record a **Tentative RCA** based on the findings ga
 - **Safe Remediation:** Restore `minio` / `iceberg-rest` / `cdc-sink`; monitor linear lag drain on Dashboard 1; confirm `cdc-sink` resumes cleanly from last committed offset without Silver LSN corruption.
 
 ### Runbook E: Schema Registry Rejection & Poison Pills (`cdc.dlq`)
-- **Typical Findings:** `schema_registry_compatibility_errors_total` incremented; `cdc-sink` DLQ counter > 0; `/api/v1/dlq` shows `SerializationException` or missing field.
+- **Typical Findings:** `schema_registry_compatibility_errors_total` incremented; connector task `FAILED` with an `io.confluent...SchemaRegistryException`/`409 Incompatible schema` trace (and `CdcConnectorDown` firing); or `cdc-sink` DLQ counter > 0 with `/api/v1/dlq` showing `SerializationException` or missing field.
 - **Tentative RCA Matrix:**
-  - *If Schema Registry returns `409`/`422`:* Breaking DDL executed on `postgres-source` before Iceberg `UpdateSchema` or violating active `BACKWARD`/`FORWARD`/`FULL`/`*_TRANSITIVE` rule (*High confidence*).
+  - *If the Debezium task is `FAILED` and Schema Registry returned `409`:* Breaking DDL was applied to `postgres-source` without a passing `POST /api/v1/schemas/{subject}/compatibility-check`, violating the active `BACKWARD`/`FORWARD`/`FULL`/`*_TRANSITIVE` rule (*High confidence*). Events after the DDL are not produced until the schema issue is resolved.
+  - *If `cdc-sink` routes records to `cdc.dlq` with missing-field errors:* Iceberg `UpdateSchema` was not applied before the source DDL (expand-and-contract order violated) (*High confidence*).
   - *If `cdc.dlq` receives non-Avro bytes:* Manually produced malformed message in Kafka topic (*High confidence*).
-- **Safe Remediation:** Follow expand-and-contract (apply Iceberg `UpdateSchema` first, evolve source with compatible optional/defaulted fields); inspect `cdc.dlq` payload metadata, fix producer/schema, and replay cleanly if required.
+  - *Tombstones (null-value records) never appear in `cdc.dlq`:* they are skipped and counted in `cdc_sink_tombstones_skipped_total`; if they appear in the DLQ, the sink's tombstone handling has regressed (*High confidence*).
+- **Safe Remediation:** Follow expand-and-contract (apply Iceberg `UpdateSchema` first, pre-check with the compatibility-check endpoint, then evolve the source with compatible optional/defaulted fields); for a `FAILED` task, revert or compensate the breaking DDL with a compatible change, then restart the task (`/restart?includeTasks=true`); inspect `cdc.dlq` payload metadata, fix producer/schema, and replay cleanly if required.
 
 ### Runbook F: Control-Plane API `4xx`/`5xx` & OAuth2 / Idempotency Failures
 - **Typical Findings:** Client receives `401`, `403`, `409`, or `502`/`503` with `{errorCode, message, logs, logsDump}`.

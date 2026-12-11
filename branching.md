@@ -1,8 +1,16 @@
 # Trunk-Based Development & Branching Policy: `cdc-lab`
 
-## 0. Effective Date & Bootstrap Exception
-- This policy takes effect from **milestone M01**, once the GitHub remote (`origin`), `main` branch protection, and "Automatically delete head branches" are configured.
-- **Bootstrap exception:** The initial documentation-only commits (specifications, runbooks, and this policy) were committed directly to `main` before any remote or CI existed. This exception is closed; no further direct commits to `main` are permitted after M01 begins.
+## 0. Effective Date, Bootstrap Milestone (M00) & Bootstrap Exception
+- **Chicken-and-egg constraint:** Branch protection requires the `Phase 16 / CI gate` status check (§3), but that check only exists once the CI workflows exist. The first milestone therefore cannot be gated by CI it has not yet built.
+- **M00 — Repository & CI Bootstrap** is the mandatory first milestone in [plan.md](plan.md). It delivers, in order:
+  1. GitHub remote `origin` with `main` as default branch, and "Automatically delete head branches" enabled.
+  2. `.gitignore` (per [AGENTS.md §5.4](AGENTS.md)), `.env.example` (synthetic values only), and `LICENSE`.
+  3. `plan.md` with milestones M00…MNN.
+  4. Workflows and scripts for Phases 1, 2, 3, and 16 (`detect-state.sh`, `pr-hygiene.sh`, repo guards, `ci-gate.sh` + `bats` tests). Phases 4–15 report `not-applicable` (`no-maven-project` / `no-compose-stack`) until M01 per [.github/ci-cd-rules.md §3.2](.github/ci-cd-rules.md).
+  5. Branch protection on `main` requiring `Phase 16 / CI gate`, enabled only after that check has run green at least once.
+- This policy is fully in force from the moment step 5 completes. M01 and every later change go through §2–§4 without exception.
+- **Bootstrap exception (pre-M00 commits):** The initial documentation-only commits (specifications, runbooks, and this policy) were committed directly to `main` before any remote or CI existed.
+  > **Decision D4:** The remaining pre-M00 documentation changes (`.github/ci-cd-rules.md`, the spec-review fixes, and the decision records) were committed directly to `main` under this exception in one final `docs:` commit. **The bootstrap exception is now closed.** `plan.md` and every later change, including M00's own deliverables, go through a short-lived branch and PR per §2–§4; until step 5 of M00 enables branch protection, M00's PRs are merged by the repository owner after its Phase 1–3 + 16 checks pass.
 
 ---
 
@@ -54,6 +62,9 @@ Every milestone or discrete change runs on a single short-lived branch created f
 
 ### 4.1 Mark the Milestone `DONE` Inside the PR
 - The milestone's status in [plan.md](plan.md) is changed to `DONE` **in the same PR** that delivers it, together with the PR number and a verification summary (checks run, results).
+- **Two-step flow (the PR number exists only after the PR is opened):**
+  1. Push the branch with the complete, verified implementation and open the PR.
+  2. Push **one** follow-up commit that sets the milestone to `DONE` in `plan.md` with `PR #<n>` and the verification summary. Phase 2 (`pr-hygiene.sh`) fails a `feat/mNN-*` PR whose `plan.md` does not mark `mNN` `DONE` with that PR's own number.
 - Do not record the merge commit SHA in `plan.md`: squash-merging creates the SHA only after merge, and recording it would require a direct commit to `main`. The SHA is recoverable at any time with:
   ```bash
   git log --oneline --grep "(m03)" origin/main
@@ -77,5 +88,6 @@ Agents and contributors MUST NOT leave merged or abandoned branches in the repos
 
 ## 5. Releases, Tags & Hotfixes
 - **Releases:** Tagged directly on `main` using Semantic Versioning (`v0.1.0`, `v0.2.0`), never via `release/*` branches.
+- **Release Blocker:** No release tag may be created while any GitHub issue labelled `ci-nightly-failure` is open (see [.github/ci-cd-rules.md §6](.github/ci-cd-rules.md)).
 - **Hotfixes:** Branch from `main` (`fix/<slug>`), pass the Phase 16 CI gate, squash-merge into `main`, and delete the branch immediately.
 - **Feature Flags:** Configuration flags control only whether a **complete, tested** capability is enabled at runtime. Code behind a flag is subject to every rule in [AGENTS.md](AGENTS.md): no stubs, no `TODO` placeholders, full test coverage, and the 80% coverage gate. Flags MUST NOT be used to merge unfinished work.

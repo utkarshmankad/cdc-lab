@@ -26,6 +26,7 @@ Among Snowflake, Apache Iceberg, and Amazon Athena:
    - Operational CDC tables:
      - `debezium_signal`: Debezium signaling table for triggering incremental snapshots during live streaming.
      - `cdc_heartbeat`: Periodic heartbeat table updated by Debezium so end-to-end freshness remains measurable during idle retail traffic.
+     - `wal_ballast`: Experiment-only table deliberately **excluded** from the publication; churned by `scripts/experiments/wal-ballast.sh` to generate retained WAL quickly so `CdcWalRetentionHigh` can be triggered within an experiment window.
 
 2. **High-Availability Streaming & Schema Layer**
    - **ZooKeeper Quorum (3 nodes: `zookeeper-1..3`):** Odd-numbered ensemble tolerating 1 node failure while maintaining quorum.
@@ -48,7 +49,7 @@ Among Snowflake, Apache Iceberg, and Amazon Athena:
 3. **Java 21 Sink Service (`cdc-sink`) & Apache Iceberg Lakehouse (`minio` + `iceberg-rest`)**
    - Consumes Avro events across the 4 retail topics and heartbeat topic, committing Kafka offsets only after durable Iceberg snapshot commit.
    - **Medallion Lakehouse Layout (Parquet on MinIO S3):**
-     - **Bronze Layer (`retail_bronze.*`):** Append-only raw CDC event tables (`payload`, `source_op`, `source_lsn`, `source_ts_ms`, `is_snapshot`, `ingest_ts`). Upstream at-least-once duplicate deliveries are permitted in Bronze.
+     - **Bronze Layer (`retail_bronze.*`):** Append-only raw CDC event tables (`before_json`, `after_json`, `source_op`, `source_lsn`, `source_ts_ms`, `is_snapshot`, Kafka coordinates, `ingest_ts`; full schema in [database.md §3.1](database.md)). Upstream at-least-once duplicate deliveries are permitted in Bronze.
      - **Silver Layer (`retail_silver.products`, `orders`, `order_items`, `price_changes`):** Deduplicated columnar Iceberg v2 tables updated idempotently by Primary Key with **LSN guard** so replays and duplicates leave Silver state unchanged.
    - **Incremental Snapshot Precedence:**
      - Silver deduplication/LSN guard ensures incremental snapshot reads (`op = 'r'`) NEVER overwrite newer live streaming writes (`c`, `u`, `d`) already committed at a higher `source_lsn` / newer event order.
@@ -59,8 +60,10 @@ Among Snowflake, Apache Iceberg, and Amazon Athena:
      - Silver lakehouse tables omit strict cross-table foreign-key enforcement between `orders`, `products`, `order_items`, and `price_changes`, relying on eventual consistency and the LSN guard.
    - **Poison Pills & Dead Letter Queue (DLQ):**
      - Unrecoverable deserialization, schema mismatch, or non-transient failures route the raw record, topic/partition/offset, error metadata, and correlation ID to `cdc.dlq`, emit DLQ metrics, and advance the consumer offset so healthy partitions continue uninterrupted.
+     - Kafka tombstones (null-value records) are not poison pills: the connector is configured with `tombstones.on.delete=false`, and `cdc-sink` still skips and counts any tombstone it receives (`cdc_sink_tombstones_skipped_total`).
+     - `control-plane-api` runs a DLQ indexer (consumer group `control-plane-dlq-indexer`) that stores sanitized DLQ metadata (no payload) in `control_plane.dlq_events` for `GET /api/v1/dlq`.
    - **Schema Evolution Strategy:**
-     - Target Iceberg schema expansions (`UpdateSchema` via Iceberg Catalog using field-ID expand-and-contract) are applied prior to source `ALTER TABLE` changes; Schema Registry blocks incompatible evolutions according to the active subject compatibility mode.
+     - Target Iceberg schema expansions (`UpdateSchema` via Iceberg Catalog using field-ID expand-and-contract) are applied by the `traffic-generator schema-evolve` CLI prior to source `ALTER TABLE` changes; Schema Registry blocks incompatible evolutions according to the active subject compatibility mode. Candidate schemas are pre-checked with `POST /api/v1/schemas/{subject}/compatibility-check` so incompatible DDL is never applied to a live source (it would fail the connector task).
 
 4. **Dedicated Control-Plane Database (`postgres-control-plane`, PostgreSQL 16)**
    - Standalone PostgreSQL 16 instance dedicated exclusively to `control-plane-api` (and optionally backing the Iceberg REST Catalog metadata via separate database/schema).
@@ -84,10 +87,11 @@ Among Snowflake, Apache Iceberg, and Amazon Athena:
      - Source PostgreSQL replication slot retained WAL (`bytes`)
      - Kafka consumer group lag per topic/partition (`records`)
      - End-to-end CDC freshness (`p50`, `p95`, `p99` latency in seconds across retail + `cdc_heartbeat` events)
+     - Heartbeat staleness: source timestamp of the last `cdc_heartbeat` event committed to Silver (`cdc_sink_heartbeat_last_source_ts_seconds`), so freshness remains measurable when **no** events flow (connector or sink outage)
      - Iceberg commit latency, snapshot count, Silver upsert/skip/soft-delete counts, and DLQ counters
    - **Required Alert Rules:**
      1. **Connector Down:** Connector or any required task is not `RUNNING` for > 1 minute.
-     2. **Freshness SLO Breach:** `p95` end-to-end freshness > **5 minutes (300s)** (measured continuously via `cdc_heartbeat` + retail traffic so idle periods do not trigger false alarms).
+     2. **Freshness SLO Breach:** `p95` end-to-end freshness > **5 minutes (300s)** **or** heartbeat staleness > 300s (the latter fires when events stop flowing entirely, where a rate-based histogram has no observations; heartbeats every 15s prevent false alarms during idle retail traffic).
      3. **WAL Retention Critical:** Source replication slot retained WAL > **1 GB (1,073,741,824 bytes)**.
 
 ---
@@ -97,9 +101,9 @@ The repository includes a configurable retail traffic generator and reproducible
 
 | # | Experiment | Fault Injected | Expected Behaviour & Verification |
 |---|---|---|---|
-| 1 | **Connector Outage** | Pause connector or sever source DB / task link under live load | Connector-down alert fires; WAL retention grows; upon recovery, pipeline drains backlog with zero data loss and Iceberg Silver LSN guard prevents duplicate corruption. |
+| 1 | **Connector Outage** | Pause connector (≥ 3 min) or sever source DB / task link under live load, plus WAL ballast load while paused | Connector-down, freshness (heartbeat staleness), and WAL-retention (> 1 GiB via ballast) alerts fire; upon recovery, pipeline drains backlog with zero data loss, all three alerts resolve, and Iceberg Silver LSN guard prevents duplicate corruption. |
 | 2 | **Worker Crash** | Kill (`SIGKILL` / `docker kill`) 1 of 3 Kafka Connect workers | Remaining 2 workers rebalance tasks automatically; Kafka 3-broker cluster continues uninterrupted; lag & freshness recover cleanly. |
-| 3 | **Schema Evolution** | Apply Iceberg `UpdateSchema` expansion + source `ALTER TABLE`, and verify `BACKWARD`, `FORWARD`, `FULL`, `NONE`, and `*_TRANSITIVE` modes | Compatible evolutions stream seamlessly into new Parquet columns without downtime; incompatible mutations are rejected by Schema Registry per active mode. |
+| 3 | **Schema Evolution** | Apply Iceberg `UpdateSchema` expansion + source `ALTER TABLE`, and verify `BACKWARD`, `FORWARD`, `FULL`, `NONE`, and `*_TRANSITIVE` modes | Compatible evolutions stream seamlessly into new Parquet columns without downtime; incompatible candidate schemas are rejected by the compatibility-check endpoint (`422`) per active mode, and are never applied to the live source. |
 | 4 | **Incremental Snapshot During Live Streaming** | Trigger incremental snapshot via Control-Plane API (`debezium_signal`) while traffic generator writes concurrently | Snapshot reads (`op = 'r'`) backfill historical rows without blocking streaming and NEVER overwrite newer live streaming writes (`c`/`u`/`d`) in Silver Iceberg tables. |
 | 5 | **Sink Outage** | Stop `cdc-sink` or `minio`/`iceberg-rest` temporarily under load | Kafka 3-broker cluster retains events; consumer lag builds & freshness alert triggers if > 5m; on restart, sink resumes from last committed offset, drains lag, and writes idempotently. |
 
@@ -127,15 +131,17 @@ All services run in Docker Compose on macOS (24 GB host, Colima VM) with hard co
 | `alertmanager` | 1 | 128 MiB | 128 |
 | `grafana` | 1 | 256 MiB | 256 |
 | `postgres-exporter` & `kafka-exporter` | 2 | 96 MiB | 192 |
-| `traffic-generator` (profile/on-demand) | 1 | 128 MiB | 128 |
-| **Total Ceiling** | **22** | — | **7,296 MiB (~7.13 GiB)** |
+| `traffic-generator` (Compose profile `load`, on-demand) | 1 | 128 MiB | 128 |
+| **Total Ceiling** | **22 core + 1 on-demand** | — | **7,296 MiB (~7.13 GiB)**; 7,168 MiB core |
 
 *Ad-hoc lakehouse SQL verification uses embedded/CLI DuckDB without adding a persistent query-engine container.*
+
+> **Decision D1 — container count:** `docker compose up -d` starts the **22 core containers** (7,168 MiB of `mem_limit`). `traffic-generator` is on-demand behind the Compose profile `load` (`docker compose --profile load up -d traffic-generator`, +128 MiB), used by the performance test and failure experiments. The 7,296 MiB total is the worst case with the profile active, and Phase 3 `compose-budget.sh` sums every service in every profile against the 8,192 MiB ceiling.
 
 ### 5.2 Security & Public Repository Hygiene
 - No credentials, private keys, tokens, or PII committed to Git (`.env.example` only; local secrets gitignored).
 - All `logs` and `logsDump` error payloads are strictly sanitized/redacted.
-- Control-plane endpoints require valid OAuth2 JWT bearer tokens with scope/audience validation (except `/actuator/health` and OpenAPI docs if configured).
+- Control-plane endpoints require valid OAuth2 JWT bearer tokens with scope/audience validation, except `/actuator/health`, `/actuator/prometheus`, `/v3/api-docs/**`, `/swagger-ui/**` (incl. `/swagger-ui.html`), and the shared-secret-verified Alertmanager webhook `/api/v1/alerts/webhook` (see [api.md §1](api.md)).
 - **Production Hardening Baseline:** While local development runs inside an isolated Docker Compose bridge (`cdc-net`) with an optional `tls` profile, any production deployment of this solution MUST support the full Production Hardening Baseline defined in [security.md](security.md) (TLS 1.3 / mTLS and SASL/SCRAM-SHA-512 across ZooKeeper, Kafka, Kafka Connect, Schema Registry, PostgreSQL, and MinIO, external OIDC IdP, and KMS-managed secrets).
 
 ### 5.3 CI/CD Quality & Security Gates (16 Phases)
@@ -148,7 +154,7 @@ Every pull request and `main` branch build must pass a **16-phase CI/CD pipeline
 6. Unit tests
 7. Integration tests
 8. Contract / OpenAPI and Avro schema check
-9. Static analysis (SpotBugs + FindSecBugs)
+9. Static analysis (SpotBugs at threshold `Medium` + every FindSecBugs security pattern at any rank)
 10. CodeQL (SAST)
 11. Dependency vulnerabilities
 12. Container build and image scan

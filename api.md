@@ -1,18 +1,23 @@
 # Control-Plane API Specification: `cdc-lab`
 
+> **Contract source of truth:** The machine-readable contract is `contracts/openapi.yaml` (created with the first API milestone). This document is its human-readable companion. CI Phase 8 diffs the generated OpenAPI against `contracts/openapi.yaml` and requires the `errorCode` set there to equal the catalogue in §4 below ([.github/ci-cd-rules.md](.github/ci-cd-rules.md)).
+
 ## 1. Base Conventions, Auth & Cross-Cutting Contracts
 
 - **Base URL:** `http://localhost:8080/api/v1`
 - **Content-Type:** `application/json` (UTF-8)
 - **Authentication:** OAuth2 Bearer JWT (`Authorization: Bearer <access_token>`) issued via `client_credentials` grant from `oauth2-server` (`http://oauth2-server:8085/default/token`, validated via JWKS).
+  - **Fixed issuer:** The API accepts only `iss = http://oauth2-server:8085/default`. `mock-oauth2-server` derives `iss` from the request's `Host`, so clients outside `cdc-net` (host shell, smoke test, README) MUST request tokens from `http://localhost:8085/default/token` with header `Host: oauth2-server:8085`; otherwise every call fails with `401` (see [security.md §2.1](security.md)).
   - Required scopes:
     - `cdc:read` — all `GET` endpoints
-    - `cdc:write` — source lifecycle, snapshots, schema compatibility, experiment tracking
-    - `cdc:admin` — source deletion (`DELETE`) and destructive maintenance
-  - Exempt paths: `/actuator/health`, `/actuator/prometheus`, `/v3/api-docs/**`, and internal Docker-network Alertmanager webhook `/api/v1/alerts/webhook` (network/shared-secret guarded).
+    - `cdc:write` — source lifecycle, snapshots, schema compatibility (any mode except `NONE`) and compatibility checks, experiment tracking
+    - `cdc:admin` — source deletion (`DELETE`), setting compatibility to `NONE`, and destructive maintenance
+  - Exempt from JWT: `/actuator/health`, `/actuator/prometheus`, `/v3/api-docs/**`, `/swagger-ui/**` (incl. `/swagger-ui.html`), and the Alertmanager webhook `/api/v1/alerts/webhook`, which is instead authenticated by a static shared secret (`Authorization: WebhookSecret <secret>`; see §3.10 and [security.md §2.2](security.md)).
 - **Correlation ID:** Clients may pass `X-Correlation-Id: <uuid>`; if omitted, the API generates a UUID and echoes `X-Correlation-Id` in all responses.
 - **Idempotency Keys (All Mutating Endpoints):**
-  - Every `POST`, `PUT`, `PATCH`, and `DELETE` request MUST include header `Idempotency-Key: <request-id>` (non-empty string, max 128 chars, e.g., UUID).
+  - Every `POST`, `PUT`, `PATCH`, and `DELETE` request MUST include header `Idempotency-Key: <request-id>` (non-empty string, max 128 chars, e.g., UUID). Sole exception: the Alertmanager webhook (§3.10).
+  - Keys are scoped per OAuth2 client: the stored identity is `(client_id, Idempotency-Key)`. The same key sent by two different clients is two independent requests; one client can never receive another client's stored response.
+  - Records are retained for 24 hours (`expires_at`); after expiry the key may be reused.
   - Missing `Idempotency-Key` → `400 Bad Request` (`MISSING_IDEMPOTENCY_KEY`).
   - Same `Idempotency-Key` + identical `(method, path, body SHA-256)` after completion → replays original status & body with header `X-Idempotency-Replayed: true`.
   - Same `Idempotency-Key` + different payload → `409 Conflict` (`IDEMPOTENCY_PAYLOAD_MISMATCH`).
@@ -90,12 +95,15 @@ Registers a new Debezium PostgreSQL source in `control_plane` DB and deploys the
     "public.orders",
     "public.order_items",
     "public.price_changes",
-    "public.cdc_heartbeat"
+    "public.cdc_heartbeat",
+    "public.debezium_signal"
   ],
   "snapshotMode": "initial",
   "heartbeatIntervalMs": 15000
 }
 ```
+- **Connector config derived by the API (not client-settable):** `topic.prefix=cdc`, `plugin.name=pgoutput`, `publication.autocreate.mode=disabled`, `tombstones.on.delete=false`, `signal.enabled.channels=source`, `signal.data.collection=public.debezium_signal` (verify format against the pinned Debezium version), `heartbeat.interval.ms` and `heartbeat.action.query` (updates `cdc_heartbeat`), Avro converters with Schema Registry URL, and `database.user=debezium_replicator` with `database.password=${env:CDC_SOURCE_DB_PASSWORD}` (Kafka Connect config-provider placeholder). Database credentials are **never** accepted in the request body, persisted in `cdc_sources.config_json`, written to audit rows, or returned in responses.
+- `tableIncludeList` MUST contain `public.debezium_signal` (required for source-channel signals and incremental snapshots); omitting it is a `400 VALIDATION_ERROR`.
 - **Success Response (`201 Created`):**
 ```json
 {
@@ -112,7 +120,8 @@ Registers a new Debezium PostgreSQL source in `control_plane` DB and deploys the
     "public.orders",
     "public.order_items",
     "public.price_changes",
-    "public.cdc_heartbeat"
+    "public.cdc_heartbeat",
+    "public.debezium_signal"
   ],
   "status": "RUNNING",
   "createdAt": "2026-12-11T09:30:00Z",
@@ -255,7 +264,7 @@ Inserts an `execute-snapshot` row into `postgres-source.public.debezium_signal` 
   "requestedAt": "2026-12-11T10:00:00Z"
 }
 ```
-- **Failure Modes:** `400` (`VALIDATION_ERROR` — empty `dataCollections`), `401`, `403`, `404` (`SOURCE_NOT_FOUND`), `409` (`SOURCE_PAUSED` — cannot run incremental snapshot while connector is paused, or `IDEMPOTENCY_*`), `422` (`UNSUPPORTED_COLLECTION`), `503` (`SOURCE_DB_UNREACHABLE`).
+- **Failure Modes:** `400` (`VALIDATION_ERROR` — empty `dataCollections`), `401`, `403`, `404` (`SOURCE_NOT_FOUND`), `409` (`INVALID_STATE_TRANSITION` — cannot run incremental snapshot while the source is `PAUSED` or `DELETED`, or `IDEMPOTENCY_*`), `422` (`UNSUPPORTED_COLLECTION` — collection not in the source's `tableIncludeList`), `503` (`SOURCE_DB_UNREACHABLE`).
 
 ---
 
@@ -288,6 +297,11 @@ Inserts an `execute-snapshot` row into `postgres-source.public.debezium_signal` 
 
 ### 3.8 Deregister / Delete CDC Source — `DELETE /api/v1/sources/{sourceId}`
 - **Scope:** `cdc:admin` | **Headers:** `Authorization`, `Idempotency-Key`
+- **Semantics (in order):**
+  1. Deletes the connector via Kafka Connect REST (`DELETE /connectors/{name}`) and waits until no task holds the slot.
+  2. Drops the source's replication slot (`pg_drop_replication_slot`) using the dedicated `cp_slot_admin` role, so an abandoned slot cannot retain WAL indefinitely. This is an intentional deregistration, not incident remediation; the "never drop the slot as a first-line fix" rule in [debugging.md](debugging.md) still applies to incidents.
+  3. Soft-deletes the `cdc_sources` row (`status = 'DELETED'`, `deleted_at`). The unique constraints on `name` and `connector_name` apply only to non-deleted rows, so the same names can be registered again.
+  4. Writes an audit event.
 - **Success Response (`200 OK`):**
 ```json
 {
@@ -297,7 +311,7 @@ Inserts an `execute-snapshot` row into `postgres-source.public.debezium_signal` 
   "deletedAt": "2026-12-11T10:15:00Z"
 }
 ```
-- **Failure Modes:** `400`, `401`, `403`, `404` (`SOURCE_NOT_FOUND`), `409` (`IDEMPOTENCY_*`), `502`/`503`.
+- **Failure Modes:** `400`, `401`, `403`, `404` (`SOURCE_NOT_FOUND`), `409` (`INVALID_STATE_TRANSITION` if already `DELETED`, or `IDEMPOTENCY_*`), `502`/`503`.
 
 ---
 
@@ -315,7 +329,7 @@ Used directly during Schema Evolution Experiment (#3) to inspect or update Schem
        "schemaType": "AVRO"
      }
      ```
-2. **`PUT /api/v1/schemas/{subject}/compatibility`** (`cdc:write`, requires `Idempotency-Key`)
+2. **`PUT /api/v1/schemas/{subject}/compatibility`** (`cdc:write`; setting `NONE` requires `cdc:admin`; requires `Idempotency-Key`)
    - **Request Body:**
      ```json
      {
@@ -329,7 +343,24 @@ Used directly during Schema Evolution Experiment (#3) to inspect or update Schem
        "compatibility": "FULL_TRANSITIVE"
      }
      ```
-   - **Failure Modes:** `400` (`INVALID_COMPATIBILITY_MODE`), `404` (`SCHEMA_SUBJECT_NOT_FOUND`), `422` (`SCHEMA_INCOMPATIBLE`), `502`/`503` (`SCHEMA_REGISTRY_UNREACHABLE`).
+   - **Failure Modes:** `400` (`INVALID_COMPATIBILITY_MODE`), `401`, `403` (`FORBIDDEN` — e.g., `NONE` requested without `cdc:admin`), `404` (`SCHEMA_SUBJECT_NOT_FOUND`), `409` (`IDEMPOTENCY_*`), `502` (`SCHEMA_REGISTRY_ERROR`), `503` (`SCHEMA_REGISTRY_UNREACHABLE`).
+3. **`POST /api/v1/schemas/{subject}/compatibility-check`** (`cdc:write`, requires `Idempotency-Key`)
+   - Checks a candidate Avro schema against the subject's active compatibility mode via Schema Registry's compatibility API (`/compatibility/subjects/{subject}/versions/latest`, or all versions for `*_TRANSITIVE`). Registers nothing. Used by Schema Evolution Experiment (#3) so incompatible DDL is never applied to the live source.
+   - **Request Body:**
+     ```json
+     {
+       "schema": "{\"type\":\"record\",\"name\":\"Value\",\"fields\":[...]}"
+     }
+     ```
+   - **Success (`200 OK`, compatible):**
+     ```json
+     {
+       "subject": "cdc.public.products-value",
+       "compatibilityLevel": "BACKWARD",
+       "compatible": true
+     }
+     ```
+   - **Failure Modes:** `400` (`VALIDATION_ERROR` — schema not valid Avro), `401`, `403`, `404` (`SCHEMA_SUBJECT_NOT_FOUND`), `409` (`IDEMPOTENCY_*`), `422` (`SCHEMA_INCOMPATIBLE` — incompatible; Schema Registry's messages are returned in `logs`), `502` (`SCHEMA_REGISTRY_ERROR`), `503` (`SCHEMA_REGISTRY_UNREACHABLE`).
 
 ---
 
@@ -338,11 +369,11 @@ Used directly during Schema Evolution Experiment (#3) to inspect or update Schem
 | Endpoint | Method | Scope | Description |
 |---|---|---|---|
 | `/api/v1/audits` | `GET` | `cdc:read` | Cursor-paginated connector & security audit events (`?sourceId=&cursor=&limit=`) |
-| `/api/v1/dlq` | `GET` | `cdc:read` | Cursor-paginated recent `cdc.dlq` poison-pill metadata (`topic`, `partition`, `offset`, `errorClass`, `sanitizedReason`) |
+| `/api/v1/dlq` | `GET` | `cdc:read` | Cursor-paginated `cdc.dlq` poison-pill metadata (`topic`, `partition`, `offset`, `errorClass`, `sanitizedReason`) read from `control_plane.dlq_events`, which the API's DLQ indexer (consumer group `control-plane-dlq-indexer`) populates from `cdc.dlq`. Raw payloads are never stored or returned. |
 | `/api/v1/experiments` | `POST` | `cdc:write` | Start/record a failure experiment (`connector_outage`, `worker_crash`, `schema_evolution`, `incremental_snapshot`, `sink_outage`); requires `Idempotency-Key` |
 | `/api/v1/experiments` | `GET` | `cdc:read` | Cursor-paginated list of recorded experiment runs & outcomes |
 | `/api/v1/experiments/{experimentId}` | `PATCH` | `cdc:write` | Complete/fail an experiment run with measured metrics summary; requires `Idempotency-Key` |
-| `/api/v1/alerts/webhook` | `POST` | Internal | Receives Alertmanager firing/resolved notifications (requires `Idempotency-Key` or Alertmanager groupKey deduplication) |
+| `/api/v1/alerts/webhook` | `POST` | Internal (shared secret) | Receives Alertmanager firing/resolved notifications. **Documented exception** to JWT and `Idempotency-Key` ([AGENTS.md §3.3](AGENTS.md)): authenticated by `Authorization: WebhookSecret <secret>` (sent natively by Alertmanager `http_config.authorization`; constant-time compare); deduplicated on SHA-256 of `groupKey` + `status` + each alert's `fingerprint` and `startsAt`. Missing/invalid secret → `401 UNAUTHORIZED`; duplicate → `200` without re-inserting. |
 | `/api/v1/alerts` | `GET` | `cdc:read` | Cursor-paginated Alertmanager alert history (`?alertName=&status=&cursor=&limit=`) |
 
 ---
@@ -356,6 +387,9 @@ All failure responses below return the exact `{errorCode, message, logs, logsDum
 | `400` | `MISSING_IDEMPOTENCY_KEY` | Mutating request missing `Idempotency-Key` header |
 | `400` | `VALIDATION_ERROR` | Bean validation failure on JSON body or query parameter |
 | `400` | `INVALID_CURSOR` | Malformed or tampered Base64 pagination cursor |
+| `400` | `INVALID_LIMIT` | `limit` outside `1..100` or not an integer |
+| `400` | `INVALID_UUID` | Path parameter is not a valid UUID |
+| `400` | `INVALID_COMPATIBILITY_MODE` | Unknown Schema Registry compatibility mode |
 | `401` | `UNAUTHORIZED` | Missing, expired, or invalid-signature OAuth2 JWT |
 | `403` | `FORBIDDEN` | Valid JWT lacking required `cdc:*` scope |
 | `404` | `SOURCE_NOT_FOUND` | Unknown `sourceId` |
@@ -363,10 +397,13 @@ All failure responses below return the exact `{errorCode, message, logs, logsDum
 | `409` | `SOURCE_ALREADY_EXISTS` | Duplicate `name` or `connectorName` |
 | `409` | `IDEMPOTENCY_PAYLOAD_MISMATCH` | Reused `Idempotency-Key` with different method/path/body |
 | `409` | `IDEMPOTENCY_IN_PROGRESS` | Concurrent duplicate request with same `Idempotency-Key` |
-| `409` | `INVALID_STATE_TRANSITION` | e.g., triggering snapshot on a `PAUSED` or `DELETED` source |
-| `422` | `SCHEMA_INCOMPATIBLE` | Avro schema rejected by Schema Registry compatibility rule |
-| `502` | `CONNECT_CLUSTER_ERROR` | Downstream Kafka Connect or Schema Registry returned 4xx/5xx |
+| `409` | `INVALID_STATE_TRANSITION` | e.g., triggering snapshot on a `PAUSED` or `DELETED` source, pausing/resuming or deleting a `DELETED` source |
+| `422` | `UNSUPPORTED_COLLECTION` | Snapshot requested for a collection not in the source's `tableIncludeList` |
+| `422` | `SCHEMA_INCOMPATIBLE` | Candidate Avro schema rejected by the subject's compatibility rule (compatibility-check endpoint) |
+| `502` | `CONNECT_CLUSTER_ERROR` | Kafka Connect returned 4xx/5xx (e.g., rejected connector config) |
+| `502` | `SCHEMA_REGISTRY_ERROR` | Schema Registry returned an unexpected 4xx/5xx |
 | `503` | `CONNECT_CLUSTER_UNREACHABLE` | All 3 Kafka Connect workers timed out or refused connections |
+| `503` | `SCHEMA_REGISTRY_UNREACHABLE` | Schema Registry timed out or refused connections |
 | `503` | `SOURCE_DB_UNREACHABLE` | `postgres-source` unreachable when writing `debezium_signal` |
 | `500` | `INTERNAL_ERROR` | Unexpected unhandled exception (stack trace sanitized in `logsDump`) |
 

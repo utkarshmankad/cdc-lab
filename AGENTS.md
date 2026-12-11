@@ -10,9 +10,12 @@ Before designing, modifying, or reviewing any code or configuration, agents MUST
 4. [api.md](api.md) — Control-Plane REST endpoints, OAuth2, `Idempotency-Key`, cursor pagination, and error envelope.
 5. [design.md](design.md) — Grafana dashboards, PromQL queries, and Alertmanager thresholds.
 6. [security.md](security.md) — POC vs. Production Hardening Baseline, RBAC, and data-flow guardrails.
-7. [.github/ci-cd-rules.md](.github/ci-cd-rules.md) — 16-phase CI/CD gate rules and path-filter applicability.
-8. [branching.md](branching.md) — Trunk-Based Development, branch naming, squash-merge, and branch cleanup policy.
-9. [plan.md](plan.md) — Milestone backlog and status.
+7. [testing.md](testing.md) — Unit, integration, contract, coverage, smoke, performance, and failure-experiment pass/fail thresholds enforced by CI.
+8. [debugging.md](debugging.md) — "Diagnose Before Mutating" rules, triage checklist, Tentative RCA template, and runbooks.
+9. [.github/ci-cd-rules.md](.github/ci-cd-rules.md) — 16-phase CI/CD gate rules and path-filter applicability.
+10. [branching.md](branching.md) — Trunk-Based Development, branch naming, squash-merge, and branch cleanup policy.
+11. [plan.md](plan.md) — Milestone backlog and status (created by the bootstrap milestone **M00**, see [branching.md §0](branching.md)).
+12. `contracts/openapi.yaml` — Machine-readable Control-Plane API contract (created with the first API milestone); [api.md](api.md) is its human-readable companion and MUST stay consistent with it.
 
 If a conflict or ambiguity is discovered between code and these specifications, **stop and surface it** or propose a spec update first—never silently diverge from the specification.
 
@@ -23,7 +26,7 @@ If a conflict or ambiguity is discovered between code and these specifications, 
 2. **Vertical Feature Completeness:** Each milestone must deliver a complete, runnable, tested feature (code + Flyway/Iceberg migrations + unit/integration tests + metrics/configs where applicable). Stubs, `TODO` placeholders, or unverified code are forbidden.
 3. **Pre-Completion Verification:** Run all applicable local checks (formatting, build, unit tests, integration tests, SpotBugs/FindSecBugs, coverage ≥ 80%, OpenAPI/Avro contract checks) before marking a milestone `DONE`.
 4. **Branch Per Milestone (Trunk-Based):** Before any change, create one short-lived branch from the latest `origin/main` named per [branching.md](branching.md) (`feat/m<NN>-<slug>` for milestones). Never commit directly to `main`.
-5. **Plan & Git Updates:** After verification passes, set the milestone to `DONE` in `plan.md` **within the same branch/PR** (PR number + verification summary; never the merge SHA), commit with a Conventional Commit message (`feat(mNN):`, `fix:`, `test:`, `refactor:`, `docs:`, `ci:`, `chore:`), and leave a clean working tree.
+5. **Plan & Git Updates:** After verification passes, set the milestone to `DONE` in `plan.md` **within the same branch/PR** (PR number + verification summary; never the merge SHA), commit with a Conventional Commit message (`feat(mNN):`, `fix:`, `test:`, `refactor:`, `docs:`, `ci:`, `chore:`), and leave a clean working tree. Because the PR number exists only after the PR is opened, follow the two-step flow in [branching.md §4.1](branching.md): open the PR, then push one follow-up commit that records `PR #<n>` in `plan.md`.
 6. **Open PR, Then Stop:** Rebase on `origin/main`, push with `--force-with-lease` (own branch only), open the PR, and wait for the Phase 16 `CI gate` to pass. Agents MUST NOT merge their own PR unless the repository owner explicitly grants merge authority for that run.
 7. **Branch Cleanup:** After the PR is merged, confirm `MERGED` state, then delete the branch remotely and locally (`git branch -D`, since squash merges are not detected by `-d`) and `git fetch --prune`. Leave zero stale branches.
 
@@ -45,12 +48,14 @@ If a conflict or ambiguity is discovered between code and these specifications, 
   - Mutable Silver tables (`products`, `orders`, `order_items`) MUST perform soft deletes (`is_deleted = true`, `deleted_at`, `source_lsn`) rather than physical row removal without LSN retention.
 - **No Silver Foreign Keys:** Silver Iceberg tables MUST NOT enforce cross-table foreign keys.
 - **Manual Offset Commit & DLQ:** Commit Kafka offsets (`commitSync`) ONLY after Iceberg commits succeed. Route poison-pill/unrecoverable records to `cdc.dlq` with sanitized error metadata, increment DLQ metrics, and advance offsets.
+- **Tombstones Are Not Poison Pills:** Null-value Kafka records (Debezium tombstones) MUST be skipped and counted (`cdc_sink_tombstones_skipped_total`), never routed to `cdc.dlq`.
 - **Expand-and-Contract Evolution:** Always apply Iceberg `UpdateSchema` expansions prior to source `ALTER TABLE` mutations.
 
 ### 3.3 Control-Plane API & Database Invariants
 - **Database Isolation:** `control-plane-api` MUST use `postgres-control-plane` (managed via Flyway) and NEVER store control-plane metadata inside `postgres-source`.
 - **Security:** Every protected endpoint MUST validate OAuth2 RS256 JWTs and scopes (`cdc:read`, `cdc:write`, `cdc:admin`) against `oauth2-server` JWKS.
-- **Idempotency & Pagination:** Every mutating endpoint (`POST`, `PUT`, `PATCH`, `DELETE`) MUST enforce `Idempotency-Key`; every collection `GET` endpoint MUST implement cursor pagination (`cursor`, `limit`, `nextCursor`, `hasMore`).
+- **Idempotency & Pagination:** Every mutating endpoint (`POST`, `PUT`, `PATCH`, `DELETE`) MUST enforce `Idempotency-Key`, scoped per authenticated client (`client_id` + key); every collection `GET` endpoint MUST implement cursor pagination (`cursor`, `limit`, `nextCursor`, `hasMore`).
+- **Single Documented Exception — Alertmanager Webhook (`POST /api/v1/alerts/webhook`):** Alertmanager cannot present an OAuth2 JWT or a per-request `Idempotency-Key`. This endpoint instead MUST verify a static shared secret sent by Alertmanager's native `http_config.authorization` as `Authorization: WebhookSecret <secret>` (constant-time comparison; secret from `.env`, never in Git), be served by a separate Spring `SecurityFilterChain` without the OAuth2 resource server, and deduplicate on a hash of Alertmanager's `groupKey` + `status` + alert `startsAt`/`fingerprint` values, per [security.md §2.2](security.md) and [api.md §3.10](api.md). No other endpoint may be exempted without a spec update.
 - **Uniform Error Envelope:** Every `4xx` and `5xx` response MUST return `{errorCode, message, logs, logsDump}` via the shared `common-observability` contract, with `logs` bounded (`≤ 50` entries) and `logsDump` strictly sanitized.
 
 ---
@@ -58,7 +63,7 @@ If a conflict or ambiguity is discovered between code and these specifications, 
 ## 4. Security, Privacy & Public Repository Guardrails
 1. **Zero Secrets or PII in Git:** Never commit passwords, private keys, `.env` files, real tokens, emails, or PII. Use `.env.example` with clearly synthetic local defaults.
 2. **Mandatory Redaction:** All `logs`, `logsDump`, DLQ metadata, and structured application logs MUST pass through `LogSanitizer` to redact `Authorization: Bearer ...`, `password`, `secret`, `token`, and JDBC credentials.
-3. **No Gate Bypassing:** Never disable, weaken, or bypass Spotless, Checkstyle, SpotBugs, FindSecBugs, CodeQL, dependency CVE scans, container scans, or the 80% coverage gate. Any SpotBugs exclusion requires a narrow scope and documented security rationale.
+3. **No Gate Bypassing:** Never disable, weaken, or bypass Spotless, Checkstyle, SpotBugs, FindSecBugs, CodeQL, dependency CVE scans, container scans, or the 80% coverage gate. The SpotBugs baseline is threshold `Medium` with every FindSecBugs `SECURITY` pattern enforced at any rank ([.github/ci-cd-rules.md](.github/ci-cd-rules.md) Phase 9); it may only be tightened. Any SpotBugs exclusion requires a narrow scope and documented security rationale.
 
 ---
 
