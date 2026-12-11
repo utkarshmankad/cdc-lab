@@ -161,10 +161,16 @@ Every phase job declares `timeout-minutes` and least-privilege `permissions:` (d
 - PII-guard false positives: the inline marker `pii-guard: allow` plus a reason on the same line; every use is printed in the Phase 3 log.
 
 ### 5.5 Required-Check Trust (repository settings, owner-managed)
-A pull request's workflow run uses the PR's own `ci.yml`, so the name `Phase 16 / CI gate` alone proves nothing. The `main` ruleset therefore MUST:
-- require the status check `Phase 16 / CI gate` **with its source set to the GitHub Actions app**;
-- require **review from Code Owners**; [.github/CODEOWNERS](CODEOWNERS) owns `.github/`, `scripts/ci/`, `.gitleaks.toml`, [AGENTS.md](../AGENTS.md) and [branching.md](../branching.md), so no change to the gate, its scripts or these rules merges without the owner's approval;
-- allow squash merges only, require linear history, and block force pushes and deletion.
+A pull request's workflow run uses the PR's own `ci.yml`. Running the Phase 1 and Phase 16 logic from the base commit stops a PR from editing those scripts for itself, but not from editing `ci.yml`, so the check name `Phase 16 / CI gate` alone proves nothing. Trust comes from two repository rulesets on the default branch, split so that the owner of this single-maintainer repository can merge their own PRs (GitHub never lets an author approve their own PR) without ever skipping CI:
+
+| Ruleset | Rules | Bypass |
+|---|---|---|
+| `main: CI gate and history` | required status check `Phase 16 / CI gate` with source **GitHub Actions** (app id 15368), branch up to date before merge; pull requests required, squash merge only, review threads resolved; linear history; no force pushes; no deletion | **none** |
+| `main: code owner review` | 1 approving review from a Code Owner; stale approvals dismissed on push; squash merge only | Repository admin, **on pull requests only** |
+
+- [.github/CODEOWNERS](CODEOWNERS) owns `.github/`, `scripts/ci/`, `.gitleaks.toml`, [AGENTS.md](../AGENTS.md) and [branching.md](../branching.md). A PR from anyone else that touches them needs the owner's approval.
+- The owner's bypass applies only to the review ruleset, only at merge time in the PR UI ("Merge without waiting for requirements to be met"), and never to the CI gate. Agents never use it ([AGENTS.md §2](../AGENTS.md)).
+- Changing either ruleset, or adding a bypass actor to the first one, is a change to these rules and needs a `docs/` PR first.
 
 ---
 
