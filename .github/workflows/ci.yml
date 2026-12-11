@@ -59,8 +59,9 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          # PRs classify their own changes with the base branch's logic when it exists, so a PR cannot
-          # weaken the path filter or the capability markers that decide which phases run for it.
+          # PRs classify their own changes with the base branch's copy of the classifier when it exists, so a PR
+          # cannot weaken the path filter or capability markers by editing detect_state.py. This does not protect
+          # against a PR that edits this workflow; that is covered by CODEOWNERS and the rulesets (ci-cd-rules 5.5).
           detect="scripts/ci/lib/detect_state.py"
           if [[ "$EVENT_NAME" == "pull_request" ]] && git cat-file -e "${BASE_SHA}:${detect}" 2>/dev/null; then
             git show "${BASE_SHA}:${detect}" >"$RUNNER_TEMP/detect_state.py"
