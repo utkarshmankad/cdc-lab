@@ -59,7 +59,7 @@ Executed via `mvn verify -Pintegration` using **Testcontainers** so CI PR builds
 
 ## 5. Coverage Gate (`Phase 13`)
 - Enforced by JaCoCo Maven plugin (`jacoco:check`).
-- Minimum **80%** line coverage and **80%** branch coverage per application module (`common-observability`, `cdc-sink`, `control-plane-api`).
+- Minimum **80%** line coverage and **80%** branch coverage per Maven module (`common-observability`, `cdc-sink`, `control-plane-api`, `traffic-generator`), as required by [AGENTS.md §2.3](AGENTS.md). No module is exempt.
 - Excluding tests via `@Disabled` or relaxing assertions is prohibited by [AGENTS.md](AGENTS.md).
 
 ---
