@@ -18,4 +18,4 @@ The owner approved an OSS-supported Spring Boot 4 baseline before M01 implementa
 
 **Verification:** All 59 CI-script Bats tests pass. PII, forbidden-file, workflow-integrity, actionlint, working-tree gitleaks, and whitespace checks pass. No Compose stack or Maven project exists yet; application build, integration, coverage, and runtime checks are not applicable to this documentation change.
 
-**PR:** Recorded after this specification PR is opened.
+**PR:** [PR #4](https://github.com/utkarshmankad/cdc-lab/pull/4).

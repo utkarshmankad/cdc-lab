@@ -199,4 +199,4 @@ The Prometheus JMX exporter runs as an in-process `-javaagent` (no extra contain
 - **Compatibility:** [Spring Boot 4.2 system requirements](https://docs.spring.io/spring-boot/4.2/system-requirements.html) permit Java 21 and Maven 3.9+. Follow the [Boot 4 migration guide](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.0-Migration-Guide) for modular starters, Spring Framework 7, Servlet 6.1 and Jackson 3. Align JUnit Jupiter with the selected BOM. Verify the existing error-envelope serialization contract in M01 and API behavior in M07.
 - **Impact:** M01 must verify BOM compatibility with the pinned CDC and Iceberg dependencies; M07 implements the API using Boot 4. The Java 21 runtime, HA topology, memory ceilings, REST behavior, authentication requirements, and quality gates remain required.
 - **Scope:** Documentation prerequisite only; M01 and M07 remain PENDING. Implementation and runtime verification belong to those milestones.
-- **PR:** Recorded after this specification PR is opened.
+- **PR:** [PR #4](https://github.com/utkarshmankad/cdc-lab/pull/4).
