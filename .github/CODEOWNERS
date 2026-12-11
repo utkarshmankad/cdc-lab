@@ -1,0 +1,9 @@
+# Code owners: a PR touching these paths needs approval from an owner when branch protection
+# enables "Require review from Code Owners" (.github/ci-cd-rules.md section 5).
+# The CI workflow, its scripts and this file decide what the required check "Phase 16 / CI gate"
+# means, so a PR must never be able to change them without the repository owner's review.
+/.github/                @utkarshmankad
+/scripts/ci/             @utkarshmankad
+/.gitleaks.toml          @utkarshmankad
+/AGENTS.md               @utkarshmankad
+/branching.md            @utkarshmankad

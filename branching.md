@@ -6,7 +6,7 @@
   1. GitHub remote `origin` with `main` as default branch, and "Automatically delete head branches" enabled.
   2. `.gitignore` (per [AGENTS.md §5.4](AGENTS.md)), `.env.example` (synthetic values only), and `LICENSE`.
   3. `plan.md` with milestones M00…MNN.
-  4. Workflows and scripts for Phases 1, 2, 3, and 16 (`detect-state.sh`, `pr-hygiene.sh`, repo guards, `ci-gate.sh` + `bats` tests). Phases 4–15 report `not-applicable` (`no-maven-project` / `no-compose-stack`) until M01 per [.github/ci-cd-rules.md §3.2](.github/ci-cd-rules.md).
+  4. The full 16-job workflow plus scripts for Phases 1, 2, 3, and 16 (`detect-state.sh`, `pr-hygiene.sh`, repo guards, `ci-gate.sh` + `bats` tests). Phases 5–9 and 12–15 report `not-applicable` with a capability-marker reason (`no-maven-project`, `no-compose-stack`, …) until the milestone that creates their subject, per [.github/ci-cd-rules.md §3.2](.github/ci-cd-rules.md).
   5. Branch protection on `main` requiring `Phase 16 / CI gate`, enabled only after that check has run green at least once.
 - This policy is fully in force from the moment step 5 completes. M01 and every later change go through §2–§4 without exception.
 - **Bootstrap exception (pre-M00 commits):** The initial documentation-only commits (specifications, runbooks, and this policy) were committed directly to `main` before any remote or CI existed.
@@ -65,6 +65,7 @@ Every milestone or discrete change runs on a single short-lived branch created f
 - **Two-step flow (the PR number exists only after the PR is opened):**
   1. Push the branch with the complete, verified implementation and open the PR.
   2. Push **one** follow-up commit that sets the milestone to `DONE` in `plan.md` with `PR #<n>` and the verification summary. Phase 2 (`pr-hygiene.sh`) fails a `feat/mNN-*` PR whose `plan.md` does not mark `mNN` `DONE` with that PR's own number.
+- **Machine-checked `plan.md` format** (Phase 2 `pr-hygiene.sh`): each milestone is a heading `## Mnn — <title>` (levels 2–4). A `feat/mNN-*` PR may change only lines inside its own `## Mnn` section, and that section must contain `Status: DONE` (any Markdown emphasis around `Status:` is fine) and `PR #<this PR's number>`.
 - Do not record the merge commit SHA in `plan.md`: squash-merging creates the SHA only after merge, and recording it would require a direct commit to `main`. The SHA is recoverable at any time with:
   ```bash
   git log --oneline --grep "(m03)" origin/main

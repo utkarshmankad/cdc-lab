@@ -47,10 +47,21 @@ Phase 1 (`scripts/ci/detect-state.sh`) diffs the PR against its merge base and a
 
 Any file matching no class is treated as `java` (fail-safe: unknown paths run the full pipeline).
 
-### 3.2 Project-State Detection
-Phase 1 also records whether a Maven project exists (`pom.xml` at root) and whether `docker-compose.yml` exists. Before M01 delivers these files, Java and Compose phases are `not-applicable` with reason `no-maven-project` / `no-compose-stack`. Once the files exist, this reason can never apply again.
+### 3.2 Project-State Detection (Capability Markers)
+The project is built incrementally ([plan.md](../plan.md)), so a phase can only run once the thing it checks exists. Phase 1 therefore records, per phase, whether its **capability marker** is present in the checked-out tree:
 
-The complete set of allowed `not-applicable` reasons is: `path-filter` (§3.3, PR runs only), `no-maven-project`, `no-compose-stack` (both before M01 only), and `non-pr-event` (Phase 2 only, §1). Any other skip fails the gate.
+| Phase(s) | Marker (all must exist) | Reason while absent |
+|---|---|---|
+| 5, 6, 7, 9, 13 | `pom.xml` | `no-maven-project` |
+| 8 | `pom.xml` and `contracts/openapi.yaml` | `no-maven-project` / `no-api-contract` |
+| 12 | `pom.xml` and at least one `modules/*/Dockerfile` or `infra/*/Dockerfile` | `no-maven-project` / `no-container-images` |
+| 14 | `docker-compose.yml` and `scripts/ci/smoke.sh` | `no-compose-stack` / `no-smoke-harness` |
+| 15 | `docker-compose.yml` and `scripts/experiments/perf-flash-sale.sh` | `no-compose-stack` / `no-perf-harness` |
+
+Phases 1–4, 10, 11 and 16 have no marker: they always run when the path filter selects them, and their Maven-, Compose- or infra-specific steps activate when the corresponding files exist.
+
+- **Markers are one-way.** On a PR, Phase 1 also evaluates every marker on the merge base. If a marker was satisfied on the base and is not satisfied on the PR head (for example `docker-compose.yml` or `scripts/ci/smoke.sh` deleted), Phase 1 **fails**, so a phase can never be switched off by removing its subject.
+- The complete set of allowed `not-applicable` reasons is: `path-filter` (§3.3, PR runs only), the six marker reasons in the table above, and `non-pr-event` (Phase 2 only, §1). Any other skip fails the gate.
 
 ### 3.3 Applicability Matrix (PR runs only)
 
@@ -60,14 +71,14 @@ The complete set of allowed `not-applicable` reasons is: `path-filter` (§3.3, P
 | 2 PR hygiene | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | 3 Repo guards | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | 4 Format, style & config lint | — | — | ✅ | ✅ | ✅ | ✅ |
-| 5 Build and compile | — | ✅ | ✅ | — | — | ✅ |
+| 5 Build and compile | — | ✅ | ✅ | ✅ | ✅ | ✅ |
 | 6 Unit tests | — | — | ✅ | — | — | ✅ |
 | 7 Integration tests | — | — | ✅ | ✅ | — | ✅ |
 | 8 Contract / OpenAPI & Avro | — | ✅ | ✅ | ✅ | — | ✅ |
 | 9 Static analysis | — | — | ✅ | — | — | ✅ |
 | 10 CodeQL | — | — | ✅ | — | — | ✅ |
 | 11 Dependency vulnerabilities | — | — | ✅ | ✅ | — | ✅ |
-| 12 Container build & scan | — | — | ✅ | ✅ | — | ✅ |
+| 12 Container build & scan | — | — | ✅ | ✅ | ✅ | ✅ |
 | 13 Coverage gate | — | — | ✅ | — | — | ✅ |
 | 14 Smoke test | — | — | ✅ | ✅ | ✅ | ✅ |
 | 15 Performance test | — | — | ✅ | ✅ | ✅ | ✅ |
@@ -77,6 +88,7 @@ Rules:
 - A PR with several classes runs the **union** of applicable phases.
 - **`ci` class runs every phase.** A change to workflows or CI scripts can never skip the gates it could weaken.
 - `spec-contract` runs Phase 8 so that edits to [api.md](../api.md) or [database.md](../database.md) are checked against the implemented contracts.
+- Phases 5 and 12 run for every class that runs Phases 14/15, so the smoke and performance stacks always start from images built and scanned in the same run.
 
 ---
 
@@ -145,6 +157,14 @@ Every phase job declares `timeout-minutes` and least-privilege `permissions:` (d
 - SpotBugs exclusions: narrow `<Match>` on class + method + bug pattern, with a `<!-- security rationale: ... -->` comment.
 - Trivy / dependency-review ignores: entry in `.trivyignore.yaml` with CVE ID, rationale, and `expired_at` ≤ 90 days.
 - CodeQL dismissals: only via the GitHub UI with a written justification; never by excluding queries in config.
+- gitleaks false positives: a `[[allowlists]]` entry in `.gitleaks.toml` with a `description` explaining why the match is not a secret, scoped by a regex on the match (never a whole-file or whole-path allowlist).
+- PII-guard false positives: the inline marker `pii-guard: allow` plus a reason on the same line; every use is printed in the Phase 3 log.
+
+### 5.5 Required-Check Trust (repository settings, owner-managed)
+A pull request's workflow run uses the PR's own `ci.yml`, so the name `Phase 16 / CI gate` alone proves nothing. The `main` ruleset therefore MUST:
+- require the status check `Phase 16 / CI gate` **with its source set to the GitHub Actions app**;
+- require **review from Code Owners**; [.github/CODEOWNERS](CODEOWNERS) owns `.github/`, `scripts/ci/`, `.gitleaks.toml`, [AGENTS.md](../AGENTS.md) and [branching.md](../branching.md), so no change to the gate, its scripts or these rules merges without the owner's approval;
+- allow squash merges only, require linear history, and block force pushes and deletion.
 
 ---
 

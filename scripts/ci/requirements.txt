@@ -1,0 +1,5 @@
+# Python dependencies for scripts/ci (installed with: pip install --require-hashes -r scripts/ci/requirements.txt)
+# Hashes: PyYAML 6.0.4 CPython 3.12 manylinux x86_64 wheel and sdist (from PyPI).
+pyyaml==6.0.4 \
+    --hash=sha256:93bfb2459195406a518e2f487a9bbf01df240175f31e06f5a252ac6734c7bbf0 \
+    --hash=sha256:e24bf71af8a432d7808fabff134d38dfe16d3cbb41f2873bb4b1e42422de0a1a

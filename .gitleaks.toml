@@ -1,0 +1,11 @@
+# gitleaks configuration: default rules plus narrowly scoped, documented allowlists.
+# Every allowlist entry needs a reason; never allowlist by file path alone.
+title = "cdc-lab"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Local mock-oauth2-server endpoint URLs quoted in documentation are not credentials"
+regexTarget = "match"
+regexes = ['''oauth2-server:8085/default''']
