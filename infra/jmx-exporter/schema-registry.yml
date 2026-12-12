@@ -1,0 +1,22 @@
+# JMX exporter rules for schema-registry (design.md section 8, port 9404).
+# Only the listed MBeans are read, which keeps a scrape cheap inside the memory-capped container.
+# The agent adds the process_* and jvm_* metrics of its own.
+startDelaySeconds: 0
+lowercaseOutputName: true
+includeObjectNames:
+  - "java.lang:type=Memory"
+  - "kafka.schema.registry:type=registered-count"
+  - "kafka.schema.registry:type=jersey-metrics,http_status_code=4xx"
+rules:
+  # Heap under the names Micrometer uses, so one query covers every JVM of the lab.
+  - pattern: "java.lang<type=Memory><HeapMemoryUsage>(used|max)"
+    name: jvm_memory_$1_bytes
+    type: GAUGE
+    labels: {area: heap}
+  - pattern: "kafka.schema.registry<type=registered-count><>registered-count"
+    name: schema_registry_registered_count
+    type: GAUGE
+  # Refused registrations: 409 for an incompatible schema, 422 for an invalid one.
+  - pattern: "kafka.schema.registry<type=jersey-metrics, http_status_code=4xx><>subjects.versions.register.request-error-total"
+    name: schema_registry_compatibility_errors_total
+    type: COUNTER

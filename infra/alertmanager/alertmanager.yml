@@ -1,0 +1,22 @@
+# Alertmanager configuration (plan.md M10.3, security.md section 2.2).
+#
+# Every alert goes to the control-plane API, which keeps the alert history. The shared secret is
+# ALERTMANAGER_WEBHOOK_SECRET from .env, mounted by Compose as a secret file.
+route:
+  receiver: control-plane-api
+  group_by: [alertname]
+  group_wait: 5s
+  group_interval: 15s
+  # A repeated notification carries the same identity, so the API does not store it again.
+  repeat_interval: 1h
+
+receivers:
+  - name: control-plane-api
+    webhook_configs:
+      - url: http://control-plane-api:8086/api/v1/alerts/webhook
+        send_resolved: true
+        http_config:
+          follow_redirects: false
+          authorization:
+            type: WebhookSecret
+            credentials_file: /run/secrets/alertmanager_webhook_secret

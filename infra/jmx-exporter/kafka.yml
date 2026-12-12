@@ -1,0 +1,31 @@
+# JMX exporter rules for kafka-1..3 (design.md section 8, port 9404).
+# Only the listed MBeans are read, which keeps a scrape cheap inside the memory-capped container.
+# The agent adds the process_* and jvm_* metrics of its own.
+startDelaySeconds: 0
+lowercaseOutputName: true
+includeObjectNames:
+  - "java.lang:type=Memory"
+  - "kafka.server:type=ReplicaManager,name=*"
+  - "kafka.controller:type=KafkaController,name=*"
+  # The broker totals; the same names with a topic property are left out.
+  - "kafka.server:type=BrokerTopicMetrics,name=BytesInPerSec"
+  - "kafka.server:type=BrokerTopicMetrics,name=BytesOutPerSec"
+  - "kafka.server:type=BrokerTopicMetrics,name=MessagesInPerSec"
+rules:
+  # Heap under the names Micrometer uses, so one query covers every JVM of the lab.
+  - pattern: "java.lang<type=Memory><HeapMemoryUsage>(used|max)"
+    name: jvm_memory_$1_bytes
+    type: GAUGE
+    labels: {area: heap}
+  - pattern: "kafka.server<type=ReplicaManager, name=(UnderReplicatedPartitions|UnderMinIsrPartitionCount|OfflineReplicaCount|PartitionCount|LeaderCount)><>Value"
+    name: kafka_server_replicamanager_$1
+    type: GAUGE
+  - pattern: "kafka.server<type=ReplicaManager, name=(IsrShrinks|IsrExpands)PerSec><>Count"
+    name: kafka_server_replicamanager_$1_total
+    type: COUNTER
+  - pattern: "kafka.controller<type=KafkaController, name=(ActiveControllerCount|OfflinePartitionsCount)><>Value"
+    name: kafka_controller_kafkacontroller_$1
+    type: GAUGE
+  - pattern: "kafka.server<type=BrokerTopicMetrics, name=(BytesIn|BytesOut|MessagesIn)PerSec><>Count"
+    name: kafka_server_brokertopicmetrics_$1_total
+    type: COUNTER

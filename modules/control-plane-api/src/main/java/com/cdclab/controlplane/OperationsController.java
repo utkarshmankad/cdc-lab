@@ -226,13 +226,7 @@ class OperationsController {
         201,
         () -> {
           if (body.experimentType() == null
-              || !List.of(
-                      "connector_outage",
-                      "worker_crash",
-                      "schema_evolution",
-                      "incremental_snapshot",
-                      "sink_outage")
-                  .contains(body.experimentType())) {
+              || !ExperimentMetrics.TYPES.contains(body.experimentType())) {
             throw invalid();
           }
           try {

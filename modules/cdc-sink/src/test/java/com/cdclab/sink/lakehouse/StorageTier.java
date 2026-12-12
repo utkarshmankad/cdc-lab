@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -40,10 +41,12 @@ public final class StorageTier implements AutoCloseable {
 
   private static final Path REPO = Path.of("").toAbsolutePath().resolve("../..").normalize();
   private static final String MINIO_ROOT_PASSWORD = "it-root-password";
+  private static final String METRICS_TOKEN_DIR = "/home/nonroot";
 
   private GenericContainer<?> postgres;
   private GenericContainer<?> minio;
   private GenericContainer<?> rest;
+  private String metricsToken;
 
   /**
    * Starts the tier.
@@ -137,6 +140,11 @@ public final class StorageTier implements AutoCloseable {
     return mapped(minio, 9000);
   }
 
+  /** The bearer token minio-bootstrap leaves for Prometheus. */
+  String metricsToken() {
+    return metricsToken;
+  }
+
   String restLogs() {
     return rest.getLogs();
   }
@@ -191,11 +199,19 @@ public final class StorageTier implements AutoCloseable {
             .withEnv("MINIO_SINK_SECRET", SINK_S3_SECRET)
             .withEnv("MINIO_READONLY_SECRET", READONLY_S3_SECRET)
             .withEnv("MINIO_CATALOG_SECRET", CATALOG_S3_SECRET)
+            .withEnv("MINIO_METRICS_SECRET", "it-metrics-secret")
+            .withEnv("MINIO_METRICS_TOKEN_DIR", METRICS_TOKEN_DIR)
             .withEnv("MC_CONFIG_DIR", "/tmp/mc")
             .withStartupCheckStrategy(
                 new OneShotStartupCheckStrategy().withTimeout(Duration.ofMinutes(2)))) {
       bootstrap.start();
-      assertThat(bootstrap.getLogs()).contains("bucket cdc-lakehouse and 3 service accounts ready");
+      metricsToken =
+          bootstrap.copyFileFromContainer(
+              METRICS_TOKEN_DIR + "/minio-metrics-token",
+              stream -> new String(stream.readAllBytes(), StandardCharsets.UTF_8));
+      assertThat(bootstrap.getLogs())
+          .contains("bucket cdc-lakehouse, 4 service accounts and the metrics token ready")
+          .doesNotContain(metricsToken);
     }
   }
 

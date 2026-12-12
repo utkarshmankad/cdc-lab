@@ -5,6 +5,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import org.apache.iceberg.HasTableOperations;
@@ -73,6 +76,24 @@ class LakehouseBootstrapIT {
     assertThat(storage.restLogs())
         .doesNotContain(StorageTier.CATALOG_DB_PASSWORD)
         .doesNotContain(StorageTier.CATALOG_S3_SECRET);
+  }
+
+  @Test
+  void metricsTokenOpensOnlyTheMetricsEndpoints() throws IOException, InterruptedException {
+    assertThat(get("/minio/v2/metrics/cluster", true)).isEqualTo(200);
+    assertThat(get("/minio/v2/metrics/bucket", true)).isEqualTo(200);
+    assertThat(get("/minio/v2/metrics/cluster", false)).isEqualTo(403);
+    assertThat(get("/cdc-lakehouse", true)).isBetween(400, 403);
+  }
+
+  private static int get(String path, boolean withToken) throws IOException, InterruptedException {
+    HttpRequest.Builder request = HttpRequest.newBuilder(storage.s3Endpoint().resolve(path));
+    if (withToken) {
+      request.header("Authorization", "Bearer " + storage.metricsToken());
+    }
+    try (HttpClient client = HttpClient.newHttpClient()) {
+      return client.send(request.build(), HttpResponse.BodyHandlers.discarding()).statusCode();
+    }
   }
 
   private static int bootstrap(ByteArrayOutputStream out) {

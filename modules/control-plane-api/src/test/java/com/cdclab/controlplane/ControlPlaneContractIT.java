@@ -179,7 +179,7 @@ class ControlPlaneContractIT {
   void webhook() throws Exception {
     String body =
         """
-        {"groupKey":"group","receiver":"lab","status":"firing","alerts":[{"fingerprint":"fp","status":"firing","labels":{"alertname":"Lag","severity":"warning"},"annotations":{"description":"password=synthetic-secret"},"startsAt":"2026-12-12T08:00:00Z"}]}
+        {"groupKey":"group","receiver":"lab","status":"firing","alerts":[{"fingerprint":"fp","status":"firing","labels":{"alertname":"Lag","severity":"warning"},"annotations":{"description":"password=synthetic-secret"},"startsAt":"2026-12-12T08:00:00Z","endsAt":"0001-01-01T00:00:00Z"}]}
         """;
     try (var http = HttpClient.newHttpClient()) {
       for (String auth :
@@ -206,6 +206,11 @@ class ControlPlaneContractIT {
                 .at("/items/0/severity")
                 .asString())
         .isEqualTo("warning");
+    assertThat(
+            db.sql("SELECT count(*) FROM alert_events WHERE ends_at IS NULL")
+                .query(Integer.class)
+                .single())
+        .isOne();
     assertThat(
             db.sql("SELECT annotations_json::text FROM alert_events").query(String.class).single())
         .contains("REDACTED")
@@ -496,6 +501,9 @@ class ControlPlaneContractIT {
 
   @Test
   void idempotency() throws Exception {
+    double created = idempotent("new"),
+        replayed = idempotent("replayed"),
+        conflicts = idempotent("conflict");
     var answer = new IdempotencyService.Result(201, "{\"ok\":true}");
     for (String key : new String[] {null, "", " ".repeat(5), "x".repeat(129)}) {
       assertThatThrownBy(() -> service.execute("a", key, "POST", "/", "{}", () -> answer))
@@ -557,6 +565,13 @@ class ControlPlaneContractIT {
     service.purge();
     assertThat(db.sql("SELECT count(*) FROM idempotency_records").query(Integer.class).single())
         .isOne();
+    assertThat(idempotent("new") - created).isEqualTo(3);
+    assertThat(idempotent("replayed") - replayed).isEqualTo(1);
+    assertThat(idempotent("conflict") - conflicts).isEqualTo(2);
+  }
+
+  private double idempotent(String result) {
+    return meters.get("control.plane.idempotency").tag("result", result).counter().count();
   }
 
   private static String candidate(String fields) {
@@ -773,6 +788,87 @@ class ControlPlaneContractIT {
                 .path("status")
                 .asString())
         .isEqualTo("FAILED");
+  }
+
+  @Autowired ConnectStatusPoller poller;
+  @Autowired ExperimentMetrics experiments;
+  @Autowired io.micrometer.core.instrument.MeterRegistry meters;
+
+  private double gauge(String name, String... tags) {
+    return meters.get(name).tags(tags).gauge().value();
+  }
+
+  @Test
+  void pipelineStatusMetrics() throws Exception {
+    for (var worker : WORKERS) {
+      worker.resetAll();
+    }
+    UUID id =
+        db.sql(
+                """
+                INSERT INTO cdc_sources(name,connector_name,db_host,db_port,db_name,slot_name,publication_name,table_include_list,status,config_json,created_by)
+                VALUES('polled','retail-pg-source','postgres-source',5432,'retail','polled','cdc_retail_pub','public.products','RUNNING','{}','test') RETURNING source_id
+                """)
+            .query(UUID.class)
+            .single();
+    String[] connector = {"connector", "retail-pg-source"};
+    // WireMock answers 404 without a stub: the connector is registered but Connect has lost it.
+    poller.poll();
+    assertThat(gauge("cdc.connect.connector.status", connector)).isEqualTo(-1);
+    assertThat(gauge("cdc.connect.worker.task.count", "worker", "localhost")).isZero();
+
+    state(WORKERS.get(0), "RUNNING");
+    poller.poll();
+    assertThat(gauge("cdc.connect.connector.status", connector)).isEqualTo(1);
+    assertThat(gauge("cdc.connect.task.failed.count", connector)).isZero();
+    assertThat(gauge("cdc.connect.worker.task.count", "worker", "connect-3")).isEqualTo(1);
+
+    state(WORKERS.get(0), "PAUSED");
+    poller.poll();
+    assertThat(gauge("cdc.connect.connector.status", connector)).isZero();
+
+    state(WORKERS.get(0), "FAILED");
+    poller.poll();
+    assertThat(gauge("cdc.connect.connector.status", connector)).isEqualTo(-1);
+    assertThat(gauge("cdc.connect.task.failed.count", connector)).isEqualTo(1);
+
+    db.sql("UPDATE cdc_sources SET status='DELETED' WHERE source_id=?").param(id).update();
+    poller.poll();
+    assertThat(meters.find("cdc.connect.connector.status").gauges()).isEmpty();
+
+    UUID run =
+        db.sql(
+                "INSERT INTO experiment_runs(experiment_type,status) VALUES('sink_outage','RUNNING') RETURNING experiment_id")
+            .query(UUID.class)
+            .single();
+    experiments.refresh();
+    assertThat(gauge("cdc.experiment.active", "experiment", "sink-outage")).isEqualTo(1);
+    assertThat(gauge("cdc.experiment.active", "experiment", "worker-crash")).isZero();
+    db.sql("UPDATE experiment_runs SET status='COMPLETED' WHERE experiment_id=?")
+        .param(run)
+        .update();
+    experiments.refresh();
+    assertThat(gauge("cdc.experiment.active", "experiment", "sink-outage")).isZero();
+  }
+
+  @Test
+  void prometheusEndpointExportsTheDashboardMetrics() throws Exception {
+    call("GET", "/actuator/health", null, 200);
+    try (var http = HttpClient.newHttpClient()) {
+      var response =
+          http.send(
+              HttpRequest.newBuilder(
+                      URI.create("http://127.0.0.1:" + port + "/actuator/prometheus"))
+                  .build(),
+              HttpResponse.BodyHandlers.ofString());
+      assertThat(response.statusCode()).isEqualTo(200);
+      assertThat(response.body())
+          .contains("control_plane_idempotency_total{", "result=\"replayed\"")
+          .contains("cdc_experiment_active{", "experiment=\"connector-outage\"")
+          .contains("cdc_connect_worker_task_count{")
+          .contains("http_server_requests_seconds_bucket{")
+          .contains("jvm_memory_used_bytes{");
+    }
   }
 
   @Test

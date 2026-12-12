@@ -1,0 +1,37 @@
+# JMX exporter rules for connect-1..3, including the Debezium connector (design.md section 8, port 9404).
+# Only the listed MBeans are read, which keeps a scrape cheap inside the memory-capped container.
+# The agent adds the process_* and jvm_* metrics of its own.
+startDelaySeconds: 0
+lowercaseOutputName: true
+includeObjectNames:
+  - "java.lang:type=Memory"
+  - "kafka.connect:type=connect-worker-rebalance-metrics"
+  - "kafka.connect:type=connector-task-metrics,*"
+  - "debezium.postgres:type=connector-metrics,context=snapshot,*"
+rules:
+  # Heap under the names Micrometer uses, so one query covers every JVM of the lab.
+  - pattern: "java.lang<type=Memory><HeapMemoryUsage>(used|max)"
+    name: jvm_memory_$1_bytes
+    type: GAUGE
+    labels: {area: heap}
+  - pattern: "kafka.connect<type=connect-worker-rebalance-metrics><>completed-rebalances-total"
+    name: kafka_connect_worker_rebalance_completed_total
+    type: COUNTER
+  - pattern: "kafka.connect<type=connect-worker-rebalance-metrics><>rebalance-avg-time-ms"
+    name: kafka_connect_worker_rebalance_avg_time_ms
+    type: GAUGE
+  # The state is text, so it becomes a label of a constant 1.
+  - pattern: "kafka.connect<type=connector-task-metrics, connector=([^,>]+), task=(\\d+)><>status: (\\w+)"
+    name: kafka_connect_connector_task_status
+    value: 1
+    type: GAUGE
+    labels: {connector: "$1", task: "$2", status: "$3"}
+  # Initial and incremental snapshots report through the same MBean.
+  - pattern: "debezium.postgres<type=connector-metrics, context=snapshot, server=([^,>]+), key=(?:public\\.)?([^,>]+)><>RowsScanned"
+    name: cdc_snapshot_rows_scanned_total
+    type: COUNTER
+    labels: {server: "$1", table: "$2"}
+  - pattern: "debezium.postgres<type=connector-metrics, context=snapshot, server=([^,>]+)><>SnapshotRunning"
+    name: cdc_snapshot_active
+    type: GAUGE
+    labels: {server: "$1"}

@@ -1,0 +1,25 @@
+# JMX exporter rules for zookeeper-1..3 (design.md section 8, port 9404).
+# Only the listed MBeans are read, which keeps a scrape cheap inside the memory-capped container.
+# The agent adds the process_* and jvm_* metrics of its own.
+startDelaySeconds: 0
+lowercaseOutputName: true
+includeObjectNames:
+  - "java.lang:type=Memory"
+  - "org.apache.ZooKeeperService:*"
+rules:
+  # Heap under the names Micrometer uses, so one query covers every JVM of the lab.
+  - pattern: "java.lang<type=Memory><HeapMemoryUsage>(used|max)"
+    name: jvm_memory_$1_bytes
+    type: GAUGE
+    labels: {area: heap}
+  # This server only: the other members of the ensemble appear as remote peers.
+  - pattern: "org.apache.ZooKeeperService<name0=ReplicatedServer_id(\\d+), name1=replica.\\1><>Leader"
+    name: zookeeper_leader
+    help: 1 on the quorum leader, 0 on followers
+    type: GAUGE
+  - pattern: "org.apache.ZooKeeperService<name0=ReplicatedServer_id\\d+, name1=replica.\\d+, name2=\\w+><>(AvgRequestLatency|OutstandingRequests|NumAliveConnections)"
+    name: zookeeper_$1
+    type: GAUGE
+  - pattern: "org.apache.ZooKeeperService<name0=ReplicatedServer_id\\d+, name1=replica.\\d+, name2=\\w+, name3=InMemoryDataTree><>NodeCount"
+    name: zookeeper_znode_count
+    type: GAUGE

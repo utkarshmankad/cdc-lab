@@ -1,0 +1,49 @@
+# The three mandatory alerts (specs.md section 3.6, design.md section 7).
+#
+# The terms of each expression are aggregated to the same labels. An alert therefore keeps one
+# identity, and one entry in the control-plane history, when the term that matches changes.
+groups:
+  - name: cdc-pipeline
+    rules:
+      - alert: CdcConnectorDown
+        expr: |
+          min by (connector) (cdc_connect_connector_status{connector="retail-pg-source"}) < 1
+            or sum by (connector) (cdc_connect_task_failed_count{connector="retail-pg-source"}) > 0
+            or absent(cdc_connect_connector_status{connector="retail-pg-source"})
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Connector {{ $labels.connector }} is not RUNNING"
+          description: >-
+            The connector or one of its tasks has been paused, failed, unassigned or unknown for
+            more than 1 minute. Changes stay in the source WAL until it runs again.
+          runbook: "debugging.md, Runbook A"
+
+      - alert: CdcFreshnessP95Breach
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(cdc_end_to_end_freshness_seconds_bucket[5m]))) > 300
+            or (time() - max(last_over_time(cdc_sink_heartbeat_last_source_ts_seconds[1h]))) > 300
+            or absent_over_time(cdc_sink_heartbeat_last_source_ts_seconds[1h])
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Silver is more than 5 minutes behind the source"
+          description: >-
+            The p95 end-to-end freshness or the age of the last heartbeat in Silver is above 300 s,
+            or the sink has reported no heartbeat for 1 hour.
+          runbook: "debugging.md, Runbook D"
+
+      - alert: CdcWalRetentionHigh
+        expr: |
+          max by (slot_name) (pg_replication_slot_wal_retained_bytes{slot_name="debezium_retail_slot"}) > 1073741824
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Replication slot {{ $labels.slot_name }} retains {{ $value | humanize1024 }}B of WAL"
+          description: >-
+            The source keeps more than 1 GiB of WAL for the slot. Restore the consumer of the slot;
+            never drop the slot to free the space.
+          runbook: "debugging.md, Runbook C"

@@ -89,8 +89,10 @@ sys.exit(0 if holders == ["minio", "minio-bootstrap"] else 1)' "$COMPOSE"
 }
 
 @test "MinIO policies grant no bucket administration and scope the catalog to warehouse/" {
-  run grep -E '"s3:\*"|s3:CreateBucket|s3:DeleteBucket|admin:' "$MINIO_BOOTSTRAP"
+  run grep -E '"s3:\*"|s3:CreateBucket|s3:DeleteBucket' "$MINIO_BOOTSTRAP"
   [ "$status" -eq 1 ]
+  # The only admin action is reading metrics, for prometheus_metrics (M10).
+  [ "$(grep -oE 'admin:[A-Za-z*]+' "$MINIO_BOOTSTRAP" | sort -u)" = "admin:Prometheus" ]
   # iceberg-readonly may only read.
   run sed -n '/iceberg-readonly.json" <<JSON/,/^JSON$/p' "$MINIO_BOOTSTRAP"
   [[ "$output" == *'"s3:GetObject"'* ]]

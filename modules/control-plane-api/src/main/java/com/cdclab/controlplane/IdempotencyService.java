@@ -1,5 +1,7 @@
 package com.cdclab.controlplane;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -18,9 +20,22 @@ public class IdempotencyService {
   private static final JsonMapper JSON =
       JsonMapper.builder().enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS).build();
   private final JdbcClient db;
+  private final Counter created;
+  private final Counter replayed;
+  private final Counter conflicts;
 
-  public IdempotencyService(JdbcClient db) {
+  public IdempotencyService(JdbcClient db, MeterRegistry registry) {
     this.db = db;
+    created = counter(registry, "new");
+    replayed = counter(registry, "replayed");
+    conflicts = counter(registry, "conflict");
+  }
+
+  private static Counter counter(MeterRegistry registry, String result) {
+    return Counter.builder("control.plane.idempotency")
+        .description("Mutating requests by what their Idempotency-Key led to")
+        .tag("result", result)
+        .register(registry);
   }
 
   public record Result(int status, String body) {}
@@ -80,16 +95,20 @@ public class IdempotencyService {
       if (!MessageDigest.isEqual(
           stored.hash().getBytes(StandardCharsets.US_ASCII),
           digest.getBytes(StandardCharsets.US_ASCII))) {
+        conflicts.increment();
         throw new ApiFailure(409, "IDEMPOTENCY_PAYLOAD_MISMATCH");
       }
       if (!stored.status().equals("COMPLETED")) {
+        conflicts.increment();
         throw new ApiFailure(409, "IDEMPOTENCY_IN_PROGRESS");
       }
+      replayed.increment();
       return ResponseEntity.status(stored.http())
           .header("X-Idempotency-Replayed", "true")
           .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
           .body(stored.body());
     }
+    created.increment();
     Result result = work.get();
     int changed =
         db.sql(

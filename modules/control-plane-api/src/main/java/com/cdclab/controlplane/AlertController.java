@@ -136,7 +136,10 @@ class AlertController {
                   JSON.writeValueAsString(alert.labels()),
                   JSON.writeValueAsString(alert.annotations()),
                   java.sql.Timestamp.from(alert.startsAt()),
-                  alert.endsAt() == null ? null : java.sql.Timestamp.from(alert.endsAt()))
+                  // Alertmanager sends the zero time 0001-01-01 while an alert is firing.
+                  alert.endsAt() == null || alert.status().equals("firing")
+                      ? null
+                      : java.sql.Timestamp.from(alert.endsAt()))
               .update();
     }
     return new Receipt(count);

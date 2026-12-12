@@ -1,6 +1,7 @@
 package com.cdclab.sink;
 
 import com.cdclab.observability.CommonMetrics;
+import com.cdclab.observability.ProcessMemoryMetrics;
 import com.cdclab.sink.bronze.EnvelopeParser;
 import com.cdclab.sink.bronze.IcebergBronzeWriter;
 import com.cdclab.sink.decode.ConfluentAvroDecoder;
@@ -93,6 +94,7 @@ public final class CdcSinkApplication implements AutoCloseable {
     CommonMetrics.configure(registry, APPLICATION, instance);
     new JvmMemoryMetrics().bindTo(registry);
     new JvmThreadMetrics().bindTo(registry);
+    new ProcessMemoryMetrics().bindTo(registry);
     SinkMetrics metrics = new SinkMetrics(registry);
     metrics.registerTopics(config.topics());
 
