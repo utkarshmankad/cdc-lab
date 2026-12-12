@@ -294,3 +294,14 @@ The owner approved activating Phase 8 OpenAPI parity and full error-code equalit
 The owner selected EPL-2.0 for Logback classic and core 1.6.6 in the API module and Jakarta Annotation API 3.0.0 in the API and parent POMs. Phase 11 requires a fresh review on 2027-03-11 or a version change. The API image scan reported zero fixable high or critical vulnerabilities in Alpine and the packaged application.
 
 M07 implementation and verification are recorded in [PR #10](https://github.com/utkarshmankad/cdc-lab/pull/10).
+
+### 2026-12-12 — M05 `cdc-sink` Bronze path, DLQ and offset discipline
+- **Decision:** `cdc-sink` runs as one plain Java 21 process with a single-threaded poll, process and commit loop. It follows §4.2 up to the Bronze step; M06 adds Silver.
+  - A micro-batch closes at 500 records or 1,000 ms after its first records. Each table gets one Parquet file and one Iceberg commit per batch.
+  - `commitSync` runs only after the Iceberg commits and the DLQ acknowledgements. Any failure that is not a poison pill rewinds the batch and retries with backoff, so Bronze is at-least-once.
+  - The consumer never creates topics: Debezium owns their partition count.
+- **DLQ contract:** metadata travels in `cdc.dlq.*` headers (source coordinates, error class, sanitized reason, correlation ID, time) beside the original bytes, cut to 64 KiB. The M09 indexer reads only the headers. The sink creates `cdc.dlq` with RF 3 and `min.insync.replicas=2`.
+- **Avro decoding:** the sink decodes the Confluent wire format itself and reads schemas over the Schema Registry REST API, so no Confluent library is linked.
+- **Dependency overrides, no suppression:** Parquet 1.18.2 runs with Iceberg 1.12.0, which is built against 1.17.1, because 1.17.1 shades a Jackson with fixed HIGH findings. lz4-java 1.11.4, snappy-java 1.1.10.9 and commons-configuration2 2.15.1 are overridden for the same reason. `SinkBronzeIT` verifies the combination; review the overrides at each Iceberg upgrade.
+- **Image:** `modules/cdc-sink/Dockerfile` copies the packaged jar and `target/lib`, so Phase 12 scans exactly what Phase 5 built. JVM flags and the 512 MiB limit are those of §7.
+- **Impact:** the configured total is 6,336 MiB across 18 services, including the M07 API and token issuer. Evidence and Tentative RCAs: [M05 record](docs/m05-sink-bronze-dlq.md).
