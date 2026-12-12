@@ -64,3 +64,5 @@ Introduce the first runnable Java module and its enforced verification pipeline.
 **PR:** [PR #6](https://github.com/utkarshmankad/cdc-lab/pull/6).
 
 **M01 CI follow-up:** `.github/workflows/ci.yml` now restores the Java/Maven dependency cache and resolves dependencies before Trivy. The first remote scan failed with Maven Central HTTP 429 on an imported BOM; `docs/m01-observability.md` records the diagnosis. No scanner or gate is bypassed. Actionlint and workflow-integrity checks pass after this edit.
+
+**M01 coverage CI follow-up:** `.github/workflows/ci.yml` transfers the successful integration job's resolved Maven repository to Phase 13 with a one-day artifact retention. This corrects the incomplete immutable cache behind a second Maven Central HTTP 429, documented in `docs/m01-observability.md`. Coverage inputs and the 80% line/branch requirement remain unchanged. Actionlint and workflow-integrity checks pass.
