@@ -84,31 +84,34 @@ M04 and M07 depend only on M03, so they may proceed in parallel. M10 needs both 
   - [x] After the first green run, create the `main` rulesets: `Phase 16 / CI gate` from GitHub Actions, Code Owner review, squash-only merges, linear history ([.github/ci-cd-rules.md §5.5](.github/ci-cd-rules.md)).
 
 ### M01 — Maven multi-module skeleton and `common-observability`
-- **Status:** IN_PROGRESS
+- **Status:** DONE
 - **Depends on:** M00
 - **Branch:** `feat/m01-maven-common-observability`
 - **Sub-milestones:**
-  - [ ] M01.1 — Parent `pom.xml` and Maven wrapper:
+  - [x] M01.1 — Parent `pom.xml` and Maven wrapper:
     - Java 21 with `-Werror`.
     - Dependency BOMs, with versions pinned to the latest supported releases at M01, including an OSS-supported Spring Boot 4.x GA release. Record exact versions and compatibility evidence (architecture.md §8). Align JSON serialization and JUnit Jupiter with the selected BOM.
     - Spotless (google-java-format) and Checkstyle.
     - SpotBugs threshold `Medium` with every FindSecBugs `SECURITY` pattern.
     - JaCoCo `<minimum>0.80</minimum>` for line and branch.
     - Profiles `integration` (Failsafe + `jacoco-it.exec`), `contracts` and `coverage-gate` (`jacoco:merge` + `jacoco:check`), matching the `ci.yml` header contract.
-  - [ ] M01.2 — `modules/common-observability` (core):
+  - [x] M01.2 — `modules/common-observability` (core):
     - `ErrorResponse` record `{errorCode, message, logs, logsDump}`.
     - `CorrelationId`.
     - `LogSanitizer`, which redacts Bearer tokens, JWTs, passwords, secrets, tokens and JDBC credentials.
     - Bounded (≤ 50) `RequestLogBuffer`.
-  - [ ] M01.3 — Logback ring-buffer MDC appender, plus Micrometer common tags.
-  - [ ] M01.4 — Unit tests: `LogSanitizerTest`, `RequestLogBufferTest`, `ErrorResponseSerializationTest` ([testing.md §2](testing.md)).
-  - [ ] M01.5 — Integration test `RingBufferAppenderIT`: real Logback context, correlation isolation across threads, sanitized dump. It produces the first `jacoco-it.exec`, which Phase 7 requires.
-  - [ ] M01.6 — `.github/dependabot.yml` for Maven and GitHub Actions. Every update arrives as a normal PR through the gate.
+  - [x] M01.3 — Logback ring-buffer MDC appender, plus Micrometer common tags.
+  - [x] M01.4 — Unit tests: `LogSanitizerTest`, `RequestLogBufferTest`, `ErrorResponseSerializationTest` ([testing.md §2](testing.md)).
+  - [x] M01.5 — Integration test `RingBufferAppenderIT`: real Logback context, correlation isolation across threads, sanitized dump. It produces the first `jacoco-it.exec`, which Phase 7 requires.
+  - [x] M01.6 — `.github/dependabot.yml` for Maven and GitHub Actions. Every update arrives as a normal PR through the gate.
+- **PR:** [PR #6](https://github.com/utkarshmankad/cdc-lab/pull/6).
+- **Verified baseline:** Java 21; Maven 3.10.3; Boot BOM 4.2.0 (Jackson 3.1.8, JUnit Jupiter 6.1.3, Logback 1.6.6, Micrometer 1.18.0); Iceberg BOM 1.12.0. Follow-on runtime baseline: Debezium 3.7.1.Final, Confluent Platform 7.9.11, DuckDB 2.0.1 with signed Iceberg extension f979b5b28a; compatibility evidence and remaining runtime verification in architecture.md §8.
+- **Verification:** Clean Java 21 wrapper build: 28 unit tests and 1 real Logback integration test pass. Merged coverage: 100% line (121/121), 100% branch (42/42). Spotless, Checkstyle, SpotBugs Low/FindSecBugs, dependency scan with approved exact Logback EPL-2.0 selection, 63 CI-script tests, actionlint, workflow/secret/PII/forbidden-file/whitespace guards pass. Remote Phase 16 must pass before owner review and merge.
 - **Switches on CI:** Phases 5, 6, 7, 9, 13. Maven Spotless and Checkstyle steps in Phase 4. `java-kotlin` in Phase 10. Maven SCA in Phase 11.
 - **Done when:**
-  - [ ] `mvn -B verify -Pintegration` and `mvn -Pcoverage-gate jacoco:merge jacoco:check` pass locally.
-  - [ ] Coverage is ≥ 80% line and branch.
-  - [ ] SpotBugs is clean.
+  - [x] `mvn -B verify -Pintegration` and `mvn -Pcoverage-gate jacoco:merge jacoco:check` pass locally.
+  - [x] Coverage is ≥ 80% line and branch.
+  - [x] SpotBugs is clean.
 
 ---
 
