@@ -310,27 +310,29 @@ M04 and M07 depend only on M03, so they may proceed in parallel. M10 needs both 
 - **Verification:** Full integration build, static analysis, contracts and all 22 error codes passed. Merged API coverage was 507/554 lines and 194/233 branches. All 110 Bats tests, repository guards, dependency policy and API image scan passed. Compose registration, live Avro and Bronze readback, pause, resume, deletion, slot release and reuse with a fresh Bronze insert passed.
 
 ### M09 — Snapshots, schemas, DLQ and alert webhook
-- **Status:** IN_PROGRESS
+- **Status:** DONE
 - **Depends on:** M08
 - **Branch:** `feat/m09-snapshots-schemas-dlq-webhook`
 - **Sub-milestones:**
-  - [ ] M09.1 — `POST /sources/{id}/snapshots`: inserts a row into `debezium_signal`; the snapshot request is tracked.
-  - [ ] M09.2 — Schemas:
+  - [x] M09.1 — `POST /sources/{id}/snapshots`: inserts a row into `debezium_signal`; the snapshot request is tracked.
+  - [x] M09.2 — Schemas:
     - `GET` and `PUT` subject compatibility mode (`NONE` requires `cdc:admin`).
     - `POST /schemas/{subject}/compatibility-check`: returns 422 `SCHEMA_INCOMPATIBLE`; uses the `/versions` endpoint for `*_TRANSITIVE` modes.
-  - [ ] M09.3 — DLQ indexer (consumer group `control-plane-dlq-indexer`) writes sanitized metadata to `dlq_events`. `GET /api/v1/dlq` is cursor-paginated.
-  - [ ] M09.4 — `POST /api/v1/alerts/webhook`:
+  - [x] M09.3 — DLQ indexer (consumer group `control-plane-dlq-indexer`) writes sanitized metadata to `dlq_events`. `GET /api/v1/dlq` is cursor-paginated.
+  - [x] M09.4 — `POST /api/v1/alerts/webhook`:
     - its own `SecurityFilterChain`;
     - constant-time `WebhookSecret` comparison;
     - dedup hash stored in `alert_events`.
-  - [ ] M09.5 — Read endpoints for audit and experiment runs, if listed in [api.md](api.md).
-  - [ ] M09.6 — Tests:
+  - [x] M09.5 — Read endpoints for audit and experiment runs, if listed in [api.md](api.md).
+  - [x] M09.6 — Tests:
     - Unit: `AlertWebhookVerifierTest`.
     - Avro compatibility suite across all 7 modes ([testing.md §4.2](testing.md)), run in the `contracts` profile.
     - DLQ indexer IT.
     - Contract complete.
 - **Done when:**
-  - [ ] Every endpoint in [api.md](api.md) is implemented, the contract parity check passes, and the API module's coverage is ≥ 80%.
+  - [x] Every endpoint in [api.md](api.md) is implemented, the contract parity check passes, and the API module's coverage is ≥ 80%.
+- **PR:** [PR #14](https://github.com/utkarshmankad/cdc-lab/pull/14)
+- **Verification:** Full Maven integration and coverage gates passed with 918/995 API lines and 320/375 branches covered. Nine contract tests exercised all seven registry modes. OpenAPI parity matched all 23 error codes. Dependency policy, API image scan, repository guards and 110 Bats tests passed. Incremental ingestion requires the M06 sink from PR #13.
 
 ---
 
