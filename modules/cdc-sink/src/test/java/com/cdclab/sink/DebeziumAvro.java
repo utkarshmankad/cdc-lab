@@ -54,35 +54,11 @@ public final class DebeziumAvro {
           .nullDefault()
           .optionalLong("txId")
           .optionalLong("lsn")
+          .optionalString("sequence")
           .endRecord();
 
   /** Debezium envelope of {@code cdc.public.products}. */
-  public static final Schema PRODUCT_ENVELOPE =
-      SchemaBuilder.record("Envelope")
-          .namespace("cdc.public.products")
-          .fields()
-          .name("before")
-          .type()
-          .unionOf()
-          .nullType()
-          .and()
-          .type(PRODUCT_ROW)
-          .endUnion()
-          .nullDefault()
-          .name("after")
-          .type()
-          .unionOf()
-          .nullType()
-          .and()
-          .type(PRODUCT_ROW)
-          .endUnion()
-          .nullDefault()
-          .name("source")
-          .type(SOURCE)
-          .noDefault()
-          .requiredString("op")
-          .optionalLong("ts_ms")
-          .endRecord();
+  public static final Schema PRODUCT_ENVELOPE = envelopeSchema(PRODUCT_ROW);
 
   /** Schema IDs used by {@link #lookup()}. */
   public static final int KEY_ID = 11;
@@ -108,6 +84,31 @@ public final class DebeziumAvro {
       }
       return schema;
     };
+  }
+
+  /**
+   * The Debezium envelope of a row schema.
+   *
+   * @param row the row schema
+   * @return the envelope schema
+   */
+  public static Schema envelopeSchema(Schema row) {
+    Schema image = Schema.createUnion(Schema.create(Schema.Type.NULL), row);
+    return SchemaBuilder.record("Envelope")
+        .namespace(row.getNamespace())
+        .fields()
+        .name("before")
+        .type(image)
+        .withDefault(null)
+        .name("after")
+        .type(image)
+        .withDefault(null)
+        .name("source")
+        .type(SOURCE)
+        .noDefault()
+        .requiredString("op")
+        .optionalLong("ts_ms")
+        .endRecord();
   }
 
   /**
@@ -150,13 +151,37 @@ public final class DebeziumAvro {
    */
   public static GenericRecord envelope(
       String op, GenericRecord before, GenericRecord after, Long lsn, String snapshot) {
+    return envelope(PRODUCT_ENVELOPE, op, before, after, lsn, snapshot);
+  }
+
+  /**
+   * A change envelope of any table.
+   *
+   * @param schema its envelope schema
+   * @param op Debezium op
+   * @param before before image or {@code null}
+   * @param after after image or {@code null}
+   * @param lsn source LSN or {@code null}; incremental snapshot reads carry it only in the
+   *     sequence, like those of Debezium 3.7.1
+   * @param snapshot source snapshot flag or {@code null}
+   * @return the envelope
+   */
+  public static GenericRecord envelope(
+      Schema schema,
+      String op,
+      GenericRecord before,
+      GenericRecord after,
+      Long lsn,
+      String snapshot) {
     GenericRecord source = new GenericData.Record(SOURCE);
     source.put("version", "3.7.1.Final");
     source.put("ts_ms", 1_797_000_000_000L);
     source.put("snapshot", snapshot);
     source.put("txId", 754L);
-    source.put("lsn", lsn);
-    GenericRecord envelope = new GenericData.Record(PRODUCT_ENVELOPE);
+    boolean incrementalRead = "r".equals(op) && "incremental".equals(snapshot);
+    source.put("lsn", incrementalRead ? null : lsn);
+    source.put("sequence", lsn == null ? null : "[\"" + (lsn - 1) + "\",\"" + lsn + "\"]");
+    GenericRecord envelope = new GenericData.Record(schema);
     envelope.put("before", before);
     envelope.put("after", after);
     envelope.put("source", source);

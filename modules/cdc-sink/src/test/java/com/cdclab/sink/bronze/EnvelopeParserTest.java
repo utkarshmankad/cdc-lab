@@ -21,7 +21,7 @@ class EnvelopeParserTest {
 
   @Test
   void flattensALiveUpdate() throws PoisonPillException {
-    CdcEnvelope envelope =
+    ChangeEvent event =
         parser.parse(
             record(
                 DebeziumAvro.key("p-1"),
@@ -31,6 +31,7 @@ class EnvelopeParserTest {
                     DebeziumAvro.row("p-1", 12),
                     4242L,
                     "false")));
+    CdcEnvelope envelope = event.envelope();
 
     assertThat(envelope.eventId()).isEqualTo("cdc.public.products:2:17");
     assertThat(envelope.recordKey()).isEqualTo("p-1");
@@ -46,6 +47,36 @@ class EnvelopeParserTest {
         .isEqualTo(
             "{\"product_id\":\"p-1\",\"sku\":\"SKU-p-1\",\"price_cents\":10,\"description\":null}");
     assertThat(envelope.afterJson()).contains("\"price_cents\":12");
+    assertThat(event.commitLsn()).isEqualTo(4241L);
+    assertThat(event.key()).hasToString("{product_id=p-1}");
+    assertThat(event.image())
+        .containsEntry("price_cents", 12L)
+        .containsEntry("description", null)
+        .hasSize(4);
+  }
+
+  @Test
+  void theImageIsTheStateTheEventDescribes() throws PoisonPillException {
+    ChangeEvent delete =
+        parser.parse(
+            record(
+                DebeziumAvro.key("p"),
+                DebeziumAvro.envelope("d", DebeziumAvro.row("p", 7), null, 9L, "false")));
+    assertThat(delete.image()).containsEntry("price_cents", 7L);
+    ChangeEvent bare =
+        parser.parse(
+            record(DebeziumAvro.key("p"), DebeziumAvro.envelope("d", null, null, 9L, "false")));
+    assertThat(bare.image()).isNull();
+  }
+
+  @Test
+  void withoutAPreviousCommitTheEventsOwnLsnStandsIn() throws PoisonPillException {
+    for (String sequence : new String[] {null, "", "[null,\"9\"]", "[\"x\",\"9\"]"}) {
+      GenericRecord envelope =
+          DebeziumAvro.envelope("c", null, DebeziumAvro.row("p", 1), 9L, "false");
+      ((GenericRecord) envelope.get("source")).put("sequence", sequence);
+      assertThat(parser.parse(record(DebeziumAvro.key("p"), envelope)).commitLsn()).isEqualTo(9);
+    }
   }
 
   @Test
@@ -59,6 +90,27 @@ class EnvelopeParserTest {
   }
 
   @Test
+  void anIncrementalSnapshotReadTakesItsPositionFromTheSequence() throws PoisonPillException {
+    // As Debezium 3.7.1 emits them: lsn is null and only the sequence names the stream position.
+    ChangeEvent read = parser.parse(record(DebeziumAvro.key("p"), withoutLsn("r")));
+    assertThat(read.envelope().sourceLsn()).isEqualTo(27_621_272L);
+    assertThat(read.envelope().snapshot()).isTrue();
+
+    // A live event without an LSN cannot be guarded, whatever its sequence says.
+    assertPoison(withoutLsn("u"), "no lsn");
+    GenericRecord unpositioned = withoutLsn("r");
+    ((GenericRecord) unpositioned.get("source")).put("sequence", null);
+    assertPoison(unpositioned, "no lsn");
+  }
+
+  private static GenericRecord withoutLsn(String op) {
+    GenericRecord envelope =
+        DebeziumAvro.envelope(op, null, DebeziumAvro.row("p", 1), null, "incremental");
+    ((GenericRecord) envelope.get("source")).put("sequence", "[\"27621272\",\"27621272\"]");
+    return envelope;
+  }
+
+  @Test
   void compositeKeysBecomeJson() throws PoisonPillException {
     Schema keySchema =
         SchemaBuilder.record("Key").fields().requiredString("a").requiredInt("b").endRecord();
@@ -68,7 +120,7 @@ class EnvelopeParserTest {
     EnvelopeParser composite =
         new EnvelopeParser(
             new ConfluentAvroDecoder(id -> id == 7 ? keySchema : DebeziumAvro.lookup().byId(id)));
-    CdcEnvelope envelope =
+    ChangeEvent event =
         composite.parse(
             new ConsumerRecord<>(
                 "cdc.public.order_items",
@@ -78,7 +130,7 @@ class EnvelopeParserTest {
                 DebeziumAvro.wire(
                     DebeziumAvro.ENVELOPE_ID,
                     DebeziumAvro.envelope("c", null, DebeziumAvro.row("p", 1), 1L, "false"))));
-    assertThat(envelope.recordKey()).isEqualTo("{\"a\":\"x\",\"b\":3}");
+    assertThat(event.envelope().recordKey()).isEqualTo("{\"a\":\"x\",\"b\":3}");
   }
 
   @Test
@@ -179,7 +231,7 @@ class EnvelopeParserTest {
     envelope.put("source", src);
     envelope.put("op", "c");
     EnvelopeParser custom = new EnvelopeParser(new ConfluentAvroDecoder(lookup(schema)));
-    CdcEnvelope parsed =
+    ChangeEvent event =
         custom.parse(
             new ConsumerRecord<>(
                 "t",
@@ -187,6 +239,7 @@ class EnvelopeParserTest {
                 0,
                 DebeziumAvro.wire(DebeziumAvro.KEY_ID, DebeziumAvro.key("k")),
                 DebeziumAvro.wire(50, envelope)));
+    CdcEnvelope parsed = event.envelope();
     assertThat(parsed.sourceTsMs()).isEqualTo(99L);
     assertThat(parsed.sourceTxId()).isNull();
     assertThat(parsed.beforeJson()).isNull();
@@ -202,8 +255,10 @@ class EnvelopeParserTest {
   private CdcEnvelope parse(
       String op, GenericRecord before, GenericRecord after, Long lsn, String snapshot)
       throws PoisonPillException {
-    return parser.parse(
-        record(DebeziumAvro.key("p"), DebeziumAvro.envelope(op, before, after, lsn, snapshot)));
+    return parser
+        .parse(
+            record(DebeziumAvro.key("p"), DebeziumAvro.envelope(op, before, after, lsn, snapshot)))
+        .envelope();
   }
 
   private void assertPoison(GenericRecord envelope, String message) {

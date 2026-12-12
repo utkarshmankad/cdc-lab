@@ -29,6 +29,9 @@ public final class StorageTier implements AutoCloseable {
   /** Secret of the {@code cdc_sink_rw} object-store account. */
   public static final String SINK_S3_SECRET = "it-sink-secret";
 
+  /** Secret of the {@code iceberg_readonly} object-store account. */
+  public static final String READONLY_S3_SECRET = "it-readonly-secret";
+
   /** Password of the catalog database role. */
   static final String CATALOG_DB_PASSWORD = "it-catalog-password";
 
@@ -186,7 +189,7 @@ public final class StorageTier implements AutoCloseable {
             .withEnv("MINIO_ROOT_USER", "it-root")
             .withEnv("MINIO_ROOT_PASSWORD", MINIO_ROOT_PASSWORD)
             .withEnv("MINIO_SINK_SECRET", SINK_S3_SECRET)
-            .withEnv("MINIO_READONLY_SECRET", "it-readonly-secret")
+            .withEnv("MINIO_READONLY_SECRET", READONLY_S3_SECRET)
             .withEnv("MINIO_CATALOG_SECRET", CATALOG_S3_SECRET)
             .withEnv("MC_CONFIG_DIR", "/tmp/mc")
             .withStartupCheckStrategy(

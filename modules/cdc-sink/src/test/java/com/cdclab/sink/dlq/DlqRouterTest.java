@@ -12,6 +12,7 @@ import com.cdclab.sink.decode.TransientSinkException;
 import com.cdclab.sink.metrics.SinkMetrics;
 import com.cdclab.sink.pipeline.BatchProcessor;
 import com.cdclab.sink.pipeline.BatchResult;
+import com.cdclab.sink.silver.InMemorySilverWriter;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -46,6 +47,7 @@ class DlqRouterTest {
         new BatchProcessor(
             new EnvelopeParser(new ConfluentAvroDecoder(DebeziumAvro.lookup())),
             (table, rows, ingestTs) -> appended.addAll(rows),
+            new InMemorySilverWriter(),
             router,
             new SinkMetrics(new SimpleMeterRegistry()),
             Map.of(TOPIC, TABLE),

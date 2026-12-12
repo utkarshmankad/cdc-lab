@@ -32,6 +32,8 @@ import org.apache.iceberg.catalog.TableIdentifier;
  *     CDC_SINK_DLQ_REPLICATION_FACTOR}, default 3)
  * @param dlqMinInsyncReplicas {@code min.insync.replicas} of a created {@code cdc.dlq} ({@code
  *     CDC_SINK_DLQ_MIN_INSYNC_REPLICAS}, default 2)
+ * @param silverIndexMaxKeys most rows per Silver table whose location is kept in memory ({@code
+ *     CDC_SINK_SILVER_INDEX_MAX_KEYS})
  */
 public record SinkConfig(
     String bootstrapServers,
@@ -47,7 +49,8 @@ public record SinkConfig(
     int maxPollRecords,
     Duration flushInterval,
     int dlqReplicationFactor,
-    int dlqMinInsyncReplicas) {
+    int dlqMinInsyncReplicas,
+    int silverIndexMaxKeys) {
 
   /** Topic prefix of Debezium change topics ({@code topic.prefix=cdc}, schema {@code public}). */
   public static final String TOPIC_PREFIX = "cdc.public.";
@@ -83,6 +86,9 @@ public record SinkConfig(
       throw new IllegalArgumentException(
           "CDC_SINK_DLQ_MIN_INSYNC_REPLICAS must be between 1 and the replication factor");
     }
+    if (silverIndexMaxKeys < 1) {
+      throw new IllegalArgumentException("CDC_SINK_SILVER_INDEX_MAX_KEYS must be positive");
+    }
   }
 
   /**
@@ -115,7 +121,8 @@ public record SinkConfig(
         integer(env, "CDC_SINK_MAX_POLL_RECORDS", 500),
         Duration.ofMillis(integer(env, "CDC_SINK_FLUSH_INTERVAL_MS", 1000)),
         integer(env, "CDC_SINK_DLQ_REPLICATION_FACTOR", 3),
-        integer(env, "CDC_SINK_DLQ_MIN_INSYNC_REPLICAS", 2));
+        integer(env, "CDC_SINK_DLQ_MIN_INSYNC_REPLICAS", 2),
+        integer(env, "CDC_SINK_SILVER_INDEX_MAX_KEYS", 100_000));
   }
 
   /**
@@ -177,6 +184,8 @@ public record SinkConfig(
         + dlqReplicationFactor
         + ", dlqMinInsyncReplicas="
         + dlqMinInsyncReplicas
+        + ", silverIndexMaxKeys="
+        + silverIndexMaxKeys
         + "]";
   }
 
