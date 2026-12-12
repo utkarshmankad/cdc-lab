@@ -32,6 +32,7 @@ class SinkLoopTest {
   private final CommitLog consumer = new CommitLog();
   private final List<Duration> sleeps = new ArrayList<>();
   private final MutableClock clock = new MutableClock();
+  private int maintained;
 
   @Test
   void commitsOffsetsOnlyAfterTheBatchIsDurableAndRecordsMetrics() {
@@ -54,6 +55,7 @@ class SinkLoopTest {
     assertThat(fixture.counter("cdc.sink.dlq.records", "topic", PRODUCTS)).isEqualTo(1);
     assertThat(fixture.counter("cdc.sink.tombstones.skipped", "topic", PRODUCTS)).isEqualTo(1);
     assertThat(fixture.counter("cdc.sink.batches.committed")).isEqualTo(1);
+    assertThat(maintained).isEqualTo(1);
   }
 
   @Test
@@ -176,7 +178,8 @@ class SinkLoopTest {
             duration -> {
               throw new InterruptedException();
             },
-            clock);
+            clock,
+            () -> {});
     assign(P0);
     consumer.schedulePollTask(() -> add(event(PRODUCTS, 0, 0, "c")));
     loop.run();
@@ -203,7 +206,8 @@ class SinkLoopTest {
         batchSize,
         FLUSH,
         sleeps::add,
-        clock);
+        clock,
+        () -> maintained++);
   }
 
   private void assign(TopicPartition... partitions) {

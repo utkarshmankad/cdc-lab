@@ -1,5 +1,6 @@
 package com.cdclab.sink.silver;
 
+import com.cdclab.sink.maintenance.RowRelocation;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.time.Instant;
@@ -125,6 +126,43 @@ public final class IcebergSilverWriter implements SilverWriter {
     indexes.put(tableId, index);
     return new SilverResult(outcomes, written.keySet());
   }
+
+  @Override
+  public RowRelocation relocation(TableIdentifier tableId, Table table) {
+    // Without a commit the index stays valid. If the outcome is unknown, the snapshot ID of the
+    // table differs from the index, and the next batch reads the table again.
+    SilverIndex index = indexes.get(tableId);
+    if (index == null || !index.describes(table)) {
+      return RowRelocation.NONE;
+    }
+    String keyName = SilverRowMapper.keyField(table.schema()).name();
+    Map<Object, RowLocation> moved = new HashMap<>();
+    Map<Object, NewPosition> open = new HashMap<>();
+    return new RowRelocation() {
+      @Override
+      public void wrote(Record row, long position) {
+        Object key = row.getField(keyName);
+        if (index.holds(key)) {
+          open.put(key, new NewPosition(SilverIndex.state(row), position));
+        }
+      }
+
+      @Override
+      public void closed(DataFile file) {
+        DataFile slim = file.copyWithoutStats();
+        open.forEach((key, to) -> moved.put(key, new RowLocation(to.state(), slim, to.position())));
+        open.clear();
+      }
+
+      @Override
+      public void committed(long snapshotId) {
+        index.relocate(snapshotId, moved);
+      }
+    };
+  }
+
+  /** Where a row went in a file that is still being written. */
+  private record NewPosition(SilverState state, long position) {}
 
   /** Writes one data file per partition and records where each row went. */
   private void writeRows(

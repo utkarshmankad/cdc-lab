@@ -10,6 +10,8 @@
       <layout class="com.cdclab.observability.SanitizingLayout"/>
     </encoder>
   </appender>
+  <!-- One line per opened Parquet file: tens of thousands during a table scan. -->
+  <logger name="org.apache.hadoop.io.compress.CodecPool" level="WARN"/>
   <root level="INFO">
     <appender-ref ref="CONSOLE"/>
   </root>

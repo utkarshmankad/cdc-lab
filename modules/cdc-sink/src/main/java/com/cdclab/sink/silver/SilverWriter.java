@@ -1,8 +1,10 @@
 package com.cdclab.sink.silver;
 
+import com.cdclab.sink.maintenance.RowRelocation;
 import java.time.OffsetDateTime;
 import java.util.List;
 import org.apache.iceberg.Schema;
+import org.apache.iceberg.Table;
 import org.apache.iceberg.catalog.TableIdentifier;
 
 /** Applies change events to Silver tables under the LSN guard. */
@@ -29,4 +31,13 @@ public interface SilverWriter {
    *     applying the same events again is safe in both cases
    */
   SilverResult apply(TableIdentifier table, List<SilverChange> changes, OffsetDateTime updatedAt);
+
+  /**
+   * Prepares for a rewrite that moves rows to other files without changing them.
+   *
+   * @param tableId the Silver table
+   * @param table the table at the snapshot that is about to be rewritten
+   * @return must be told about every row the rewrite moves, and about its commit
+   */
+  RowRelocation relocation(TableIdentifier tableId, Table table);
 }

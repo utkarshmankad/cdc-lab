@@ -66,7 +66,9 @@ public final class LakehouseBootstrap {
       TableOutcome outcome = ensureTable(catalog, definition);
       outcomes.add(outcome);
       if (outcome instanceof TableOutcome.AlreadyPresent) {
-        problems.addAll(verify(catalog.loadTable(definition.identifier()), definition));
+        Table table = catalog.loadTable(definition.identifier());
+        boundMetadata(table);
+        problems.addAll(verify(table, definition));
       }
     }
     if (!problems.isEmpty()) {
@@ -98,6 +100,16 @@ public final class LakehouseBootstrap {
     } catch (AlreadyExistsException raced) {
       // Created concurrently by another bootstrap: verify it like any existing table.
       return new TableOutcome.AlreadyPresent(identifier);
+    }
+  }
+
+  /** Sets the metadata properties on a table that was created before they were introduced. */
+  private static void boundMetadata(Table table) {
+    Map<String, String> wanted = LakehouseTables.METADATA_PROPERTIES;
+    if (!table.properties().entrySet().containsAll(wanted.entrySet())) {
+      var update = table.updateProperties();
+      wanted.forEach(update::set);
+      update.commit();
     }
   }
 

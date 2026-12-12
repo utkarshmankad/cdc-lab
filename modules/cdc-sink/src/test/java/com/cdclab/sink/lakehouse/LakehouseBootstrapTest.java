@@ -57,6 +57,20 @@ class LakehouseBootstrapTest {
   }
 
   @Test
+  void tablesFromBeforeTheMetadataLimitGetIt() {
+    new LakehouseBootstrap().bootstrap(catalog);
+    TableIdentifier id = LakehouseTables.all().getFirst().identifier();
+    var update = catalog.loadTable(id).updateProperties();
+    LakehouseTables.METADATA_PROPERTIES.keySet().forEach(update::remove);
+    update.commit();
+
+    new LakehouseBootstrap().bootstrap(catalog);
+
+    assertThat(catalog.loadTable(id).properties())
+        .containsAllEntriesOf(LakehouseTables.METADATA_PROPERTIES);
+  }
+
+  @Test
   void secondRunIsANoOpThatVerifiesEveryTable() {
     new LakehouseBootstrap().bootstrap(catalog);
     Map<TableIdentifier, String> metadataBefore = metadataLocations();

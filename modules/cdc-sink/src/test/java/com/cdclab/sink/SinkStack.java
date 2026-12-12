@@ -115,7 +115,11 @@ final class SinkStack implements AutoCloseable {
   }
 
   SinkConfig config(List<String> topics) throws IOException {
-    Map<String, String> env = new HashMap<>();
+    return config(topics, Map.of());
+  }
+
+  SinkConfig config(List<String> topics, Map<String, String> settings) throws IOException {
+    Map<String, String> env = new HashMap<>(settings);
     env.put("KAFKA_BOOTSTRAP_SERVERS", kafka.getBootstrapServers());
     env.put("CDC_SINK_TOPICS", String.join(",", topics));
     env.put("SCHEMA_REGISTRY_URL", registryUri.toString());

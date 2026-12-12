@@ -9,6 +9,9 @@ import com.cdclab.sink.decode.SchemaRegistrySchemaLookup;
 import com.cdclab.sink.dlq.DlqRouter;
 import com.cdclab.sink.lakehouse.LakehouseBootstrap;
 import com.cdclab.sink.lakehouse.LakehouseBootstrapMain;
+import com.cdclab.sink.lakehouse.LakehouseTables;
+import com.cdclab.sink.lakehouse.TableDefinition;
+import com.cdclab.sink.maintenance.TableMaintenance;
 import com.cdclab.sink.metrics.MetricsServer;
 import com.cdclab.sink.metrics.SinkMetrics;
 import com.cdclab.sink.pipeline.BatchProcessor;
@@ -16,6 +19,7 @@ import com.cdclab.sink.pipeline.SinkLoop;
 import com.cdclab.sink.silver.IcebergSilverWriter;
 import io.micrometer.core.instrument.binder.jvm.JvmMemoryMetrics;
 import io.micrometer.core.instrument.binder.jvm.JvmThreadMetrics;
+import io.micrometer.core.instrument.binder.system.UptimeMetrics;
 import io.micrometer.prometheusmetrics.PrometheusConfig;
 import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
 import java.io.IOException;
@@ -95,6 +99,8 @@ public final class CdcSinkApplication implements AutoCloseable {
     new JvmMemoryMetrics().bindTo(registry);
     new JvmThreadMetrics().bindTo(registry);
     new ProcessMemoryMetrics().bindTo(registry);
+    // process_start_time_seconds: the restart alert counts its changes.
+    new UptimeMetrics().bindTo(registry);
     SinkMetrics metrics = new SinkMetrics(registry);
     metrics.registerTopics(config.topics());
 
@@ -104,6 +110,7 @@ public final class CdcSinkApplication implements AutoCloseable {
     KafkaConsumer<byte[], byte[]> consumer =
         new KafkaConsumer<>(
             consumerProperties(config), new ByteArrayDeserializer(), new ByteArrayDeserializer());
+    IcebergSilverWriter silver = new IcebergSilverWriter(catalog, 1, config.silverIndexMaxKeys());
     BatchProcessor processor =
         new BatchProcessor(
             new EnvelopeParser(
@@ -111,10 +118,20 @@ public final class CdcSinkApplication implements AutoCloseable {
                     new SchemaRegistrySchemaLookup(
                         config.schemaRegistry(), HttpClient.newHttpClient()))),
             new IcebergBronzeWriter(catalog, 1),
-            new IcebergSilverWriter(catalog, 1, config.silverIndexMaxKeys()),
+            silver,
             new DlqRouter(producer, Clock.systemUTC()),
             metrics,
             config.topicTables(),
+            Clock.systemUTC());
+    TableMaintenance maintenance =
+        new TableMaintenance(
+            catalog,
+            silver,
+            metrics,
+            LakehouseTables.all().stream().map(TableDefinition::identifier).toList(),
+            1,
+            config.compactionMinFiles(),
+            config.snapshotMaxAge(),
             Clock.systemUTC());
     SinkLoop loop =
         new SinkLoop(
@@ -125,7 +142,8 @@ public final class CdcSinkApplication implements AutoCloseable {
             config.maxPollRecords(),
             config.flushInterval(),
             duration -> Thread.sleep(duration.toMillis()),
-            Clock.systemUTC());
+            Clock.systemUTC(),
+            maintenance::run);
     Thread loopThread = new Thread(loop, "cdc-sink-loop");
     // Bind the port before consuming, so a port conflict cannot leave a loop without metrics.
     MetricsServer server =
