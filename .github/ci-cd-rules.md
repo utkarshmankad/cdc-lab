@@ -221,3 +221,7 @@ In addition to all 16 phases (no path filtering), the nightly run starts `traffi
 ### Phase 8 rollout approved on 2026-12-12
 
 M07 activates generated OpenAPI parity and full error-catalogue equality. M08 extends parity to lifecycle operations. M09 introduces the schema compatibility endpoint and requires the complete seven-mode Avro suite through that endpoint in the contracts profile. Every implemented contract remains subject to Phase 8.
+
+### M07 Phase 11 approval (2026-12-12)
+
+The owner extended the Logback 1.6.6 EPL-2.0 selection for classic and core to `modules/control-plane-api/pom.xml` and selected EPL-2.0 for Jakarta Annotation API 3.0.0 in that same manifest and the root `pom.xml`. These exceptions expire on 2027-03-11. They cover only the alternative license labels listed in `config/dependency-license-exceptions.json`. All vulnerability checks remain active.

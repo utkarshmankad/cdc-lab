@@ -288,3 +288,7 @@ Spring Boot 4 runs on Java 21 with a 384 MiB limit. The 192 MiB local OAuth serv
 Flyway applies the baseline with the migration role. The runtime role reads sources in descending creation-time and UUID order using authenticated cursors. The shared error handler uses the bounded, sanitized request buffer. PostgreSQL stores client-scoped idempotency claims for 24 hours with hourly cleanup. M08 will use these claims for lifecycle mutations.
 
 The owner approved activating Phase 8 OpenAPI parity and full error-code equality in M07 and adding all seven endpoint-based Avro modes in M09. See the [verification and operating notes](docs/m07-control-plane.md).
+
+### 2026-12-12 — M07 dependency review
+
+The owner selected EPL-2.0 for Logback classic and core 1.6.6 in the API module and Jakarta Annotation API 3.0.0 in the API and parent POMs. Phase 11 requires a fresh review on 2027-03-11 or a version change. The API image scan reported zero fixable high or critical vulnerabilities in Alpine and the packaged application.

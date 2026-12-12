@@ -1,4 +1,4 @@
-"""Regression tests for the approved Logback alternative-license boundary."""
+"""Regression tests for the approved alternative-license boundaries."""
 
 import copy
 import datetime as dt
@@ -27,6 +27,24 @@ class DependencyPolicyTest(unittest.TestCase):
 
     def test_exact_approved_finding_passes(self):
         self.assertEqual([], POLICY.check(self.report, self.policy, self.today))
+
+    def test_m07_license_boundaries(self):
+        api = "modules/control-plane-api/pom.xml"
+        for package, version, license_id, paths in (
+            ("ch.qos.logback:logback-core", "1.6.6", "LGPL-2.1-only", [api]),
+            ("ch.qos.logback:logback-classic", "1.6.6", "LGPL-2.1-only", [api]),
+            ("jakarta.annotation:jakarta.annotation-api", "3.0.0", "GPL-2.0-with-classpath-exception", ["pom.xml", api]),
+        ):
+            for path in paths + ["modules/unapproved/pom.xml"]:
+                with self.subTest(package=package, path=path):
+                    report = {"SchemaVersion": 2, "Results": [
+                        {"Target": path, "Packages": [{"Name": package, "Version": version}]},
+                        {"Target": path, "Licenses": [{"Name": license_id, "PkgName": package, "FilePath": path}]},
+                    ]}
+                    self.assertEqual(bool(POLICY.check(report, self.policy, self.today)), path not in paths)
+                    self.assertTrue(POLICY.check(report, self.policy, dt.date(2027, 3, 11)))
+                    report["Results"][0]["Packages"][0]["Version"] = "9.9.9"
+                    self.assertTrue(POLICY.check(report, self.policy, self.today))
 
     def test_other_versions_and_ambiguous_versions_fail(self):
         for versions in ([], ["1.6.7"], ["1.6.6", "1.6.7"]):

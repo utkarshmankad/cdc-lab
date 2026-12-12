@@ -209,3 +209,9 @@ Java filenames below are relative to the control-plane-api module's com.cdclab.c
 | `CursorCodecTest.java`, `ScopeAuthorizationTest.java`, `IdempotencyServiceTest.java`, `ControlPlaneContractIT.java` | Test cursor integrity, authorization, hashing, live HTTP, database behavior and generated contracts. |
 | `.github/ci-cd-rules.md`, `testing.md` | Record the approved Phase 8 rollout. |
 | `architecture.md`, `docs/m07-control-plane.md`, `CHANGELOG.md` | Record runtime decisions, usage, test evidence, diagnoses and file changes. |
+
+### 2026-12-12 — M07 license review
+
+- `config/dependency-license-exceptions.json` records the owner-approved EPL-2.0 selections for Logback 1.6.6 and Jakarta Annotation API 3.0.0 until 2027-03-11.
+- `scripts/ci/tests/dependency_policy_test.py` checks the approved manifests, other paths, version drift and expiry.
+- `.github/ci-cd-rules.md`, `architecture.md` and `CHANGELOG.md` document the decision and scope.
