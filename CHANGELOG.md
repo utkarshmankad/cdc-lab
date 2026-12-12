@@ -377,3 +377,5 @@ Each micro-batch is now applied to the Silver tables: one current row per key, s
 - **Image:** trivy reports 0 fixable HIGH/CRITICAL findings for `cdc-sink`.
 - **CI scripts and guards:** 110/110 Bats tests, shellcheck, the PII, forbidden-file and workflow guards, gitleaks and the compose budget pass.
 - **Not run locally:** `ControlPlaneContractIT` and the full 18-service stack. Remote Phase 16 must pass before the draft is marked ready.
+
+**PR:** [PR #13](https://github.com/utkarshmankad/cdc-lab/pull/13).

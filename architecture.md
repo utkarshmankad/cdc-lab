@@ -348,3 +348,5 @@ Both M08 decisions and their verification are included in [PR #12](https://githu
 - **Writer:** each batch and table makes one validated `RowDelta` with position deletes. The guard reads an in-memory index of row positions, built from exactly the snapshot the commit is validated against, so a concurrent writer causes a retry and never a lost or duplicate row. The index holds 100,000 rows per table (`CDC_SINK_SILVER_INDEX_MAX_KEYS`); beyond that, unknown keys are looked up in the table.
 - **Poison pills:** an event whose row does not fit its Silver table goes to the DLQ before either layer is written, as Runbook E describes.
 - **Impact:** no new service, memory limit or JVM flag changes. `hadoop-mapreduce-client-core` moves to the runtime classpath because the sink now reads Parquet. Evidence and Tentative RCAs: [M06 record](docs/m06-sink-silver.md).
+
+**PR:** [PR #13](https://github.com/utkarshmankad/cdc-lab/pull/13).
