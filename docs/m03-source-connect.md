@@ -73,16 +73,7 @@ The heartbeat must work with only the write privileges that security.md §4 gran
 - `heartbeat.action.query` is `UPDATE public.cdc_heartbeat SET ts = now(), seq = txid_current()`. It references no table column, so it needs no `SELECT`, and `txid_current()` increases monotonically.
 - `snapshot.include.collection.list` leaves out `cdc_heartbeat`, because snapshotting a table needs `SELECT`. Heartbeat rows still stream from the WAL every 15 s.
 
-M07's control-plane API will generate this config. Until then, register it by hand:
-
-```bash
-cp .env.example .env
-docker compose up -d --wait
-K=$(docker inspect --format '{{.Config.Image}}' kafka-1)
-docker run --rm --network cdc-net -v "$PWD/infra/kafka-connect:/cfg:ro" --entrypoint curl "$K" \
-  -sS -X POST -H 'Content-Type: application/json' --data @/cfg/retail-pg-source.json http://connect-1:8083/connectors
-scripts/ci/stack-health.sh
-```
+M08 retires direct registration. The JSON above is now a server-side template. Use [the API registration request](../README.md#step-4-obtain-an-oauth2-token--register-the-source-connector) on a fresh stack. An existing manually registered connector or unmanaged slot must be reconciled separately before reuse. Preserve its WAL and offsets until migration is explicitly planned. The API never drops an unmanaged slot to resolve a registration conflict.
 
 ## Stack health (M03.5)
 

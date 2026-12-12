@@ -1,0 +1,19 @@
+{
+  "name": "retail-postgres-primary",
+  "connectorName": "retail-pg-source",
+  "dbHost": "postgres-source",
+  "dbPort": 5432,
+  "dbName": "retail",
+  "slotName": "debezium_retail_slot",
+  "publicationName": "cdc_retail_pub",
+  "tableIncludeList": [
+    "public.products",
+    "public.orders",
+    "public.order_items",
+    "public.price_changes",
+    "public.cdc_heartbeat",
+    "public.debezium_signal"
+  ],
+  "snapshotMode": "initial",
+  "heartbeatIntervalMs": 15000
+}

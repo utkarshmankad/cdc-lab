@@ -10,6 +10,12 @@
   <artifactId>control-plane-api</artifactId>
   <dependencies>
     <dependency>
+      <groupId>org.wiremock</groupId>
+      <artifactId>wiremock-standalone</artifactId>
+      <version>3.13.2</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
       <groupId>com.cdclab</groupId>
       <artifactId>common-observability</artifactId>
       <version>${project.version}</version>
@@ -68,6 +74,14 @@
     </dependency>
   </dependencies>
   <build>
+    <resources>
+      <resource><directory>src/main/resources</directory></resource>
+      <resource>
+        <directory>${project.basedir}/../../infra/kafka-connect</directory>
+        <filtering>false</filtering>
+        <includes><include>retail-pg-source.json</include></includes>
+      </resource>
+    </resources>
     <plugins>
       <!-- Load classes directly because Boot packages the executable under BOOT-INF/classes. -->
       <plugin>

@@ -307,3 +307,17 @@ M07 implementation and verification are recorded in [PR #10](https://github.com/
 - **Impact:** the configured total is 6,336 MiB across 18 services, including the M07 API and token issuer. Evidence and Tentative RCAs: [M05 record](docs/m05-sink-bronze-dlq.md).
 
 **PR:** [PR #11](https://github.com/utkarshmankad/cdc-lab/pull/11).
+
+### 2026-12-12 — M08 source lifecycle
+
+The API owns registration, status, pause, resume and intentional deregistration. A validated request selects published tables and a slot. The API derives all other connector settings from the packaged M03 template and fixes Avro conversion to the lab registry. Only the worker resolves the environment placeholder. The API tries the three configured Connect workers on transport failure. It never follows redirects or takes worker addresses from requests.
+
+The owner approved exclusive active slot names because the lab has a single PostgreSQL source cluster and dropping a shared slot would discard another source's WAL. Migration V2 enforces this across concurrent registrations. The API rejects existing unmanaged slots with 409. Existing deployments must reconcile duplicates and hand-managed connectors before reuse. There is no automatic adoption or cleanup of those slots.
+
+Lifecycle operations serialize changes with a control-plane row lock. Registration returns UNASSIGNED. Fetching the source observes Connect and updates the stored status. Pause and resume require RUNNING and PAUSED respectively and wait for the target state. A delete requires cdc:admin, removes the connector, waits for an inactive pgoutput slot on the configured retail database, releases it as cp_slot_admin and soft-deletes the row. Successful mutations and audit entries commit together. Failed domain operations roll back and record a separate failure event. External side effects cannot roll back with PostgreSQL. If a worker response is lost, inspect Connect, the slot and the audit trail before retrying. An absent slot needs no further release. A missing connector requires operator reconciliation because its offsets cannot be verified.
+
+The existing API service receives the slot-admin credential. There is no new service or memory reservation. The 18 services configured at M05 total 6,336 MiB.
+
+### 2026-12-12 — M08 source offsets on deregistration
+
+The owner approved clearing the managed connector's source offsets only during intentional admin deletion. A live re-registration showed that an old source offset can reference WAL no longer retained after a slot drop. Before connector removal, verify the worker configuration against the registered lab source, stop it, wait for STOPPED with zero tasks, request the connector-specific offset reset and verify an empty offsets list. Abort on mismatch, timeout or remaining offsets. Only then remove the connector and release its slot. Re-registration starts a fresh initial snapshot and can emit previously seen rows. The sink consumer group's offsets remain unchanged.

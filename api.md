@@ -102,6 +102,7 @@ Registers a new Debezium PostgreSQL source in `control_plane` DB and deploys the
   "heartbeatIntervalMs": 15000
 }
 ```
+- **M08 lab validation:** Send the fields shown above. Only `postgres-source:5432`, database `retail`, publication `cdc_retail_pub`, snapshot mode `initial` and the 15000 ms heartbeat are supported in this lab. Table entries must be distinct published names. Source and connector names use 1–128 ASCII letters, digits, underscores or hyphens, starting with a letter or digit. Slot names use 1–63 lowercase ASCII letters, digits or underscores. The API rejects unmanaged slots and active claims with `409 SOURCE_ALREADY_EXISTS`. It never adopts a hand-registered slot.
 - **Connector config derived by the API (not client-settable):** `topic.prefix=cdc`, `plugin.name=pgoutput`, `publication.autocreate.mode=disabled`, `tombstones.on.delete=false`, `signal.enabled.channels=source`, `signal.data.collection=public.debezium_signal` (verify format against the pinned Debezium version), `heartbeat.interval.ms` and `heartbeat.action.query` (updates `cdc_heartbeat`), Avro converters with Schema Registry URL, and `database.user=debezium_replicator` with `database.password=${env:CDC_SOURCE_DB_PASSWORD}` (Kafka Connect config-provider placeholder). Database credentials are **never** accepted in the request body, persisted in `cdc_sources.config_json`, written to audit rows, or returned in responses.
 - `tableIncludeList` MUST contain `public.debezium_signal` (required for source-channel signals and incremental snapshots); omitting it is a `400 VALIDATION_ERROR`.
 - **Success Response (`201 Created`):**
@@ -299,8 +300,8 @@ Inserts an `execute-snapshot` row into `postgres-source.public.debezium_signal` 
 ### 3.8 Deregister / Delete CDC Source — `DELETE /api/v1/sources/{sourceId}`
 - **Scope:** `cdc:admin` | **Headers:** `Authorization`, `Idempotency-Key`
 - **Semantics (in order):**
-  1. Deletes the connector via Kafka Connect REST (`DELETE /connectors/{name}`) and waits until no task holds the slot.
-  2. Drops the source's replication slot (`pg_drop_replication_slot`) using the dedicated `cp_slot_admin` role, so an abandoned slot cannot retain WAL indefinitely. This is an intentional deregistration, not incident remediation; the "never drop the slot as a first-line fix" rule in [debugging.md](debugging.md) still applies to incidents.
+  1. Verify the managed connector's class, database endpoint, publication and slot against the registered source. Stop it with `PUT /connectors/{name}/stop` and wait for `STOPPED` with no tasks. Clear only that connector's source offsets with `DELETE /connectors/{name}/offsets`, then verify an empty offsets collection with GET before `DELETE /connectors/{name}`. Abort on failed verification. This owner-approved reset is exclusive to intentional deregistration. Reusing the connector name starts a fresh initial snapshot. No Kafka sink consumer offsets are changed.
+  2. If the slot still exists, verifies its database and pgoutput plugin and waits for inactivity. Drops the source's replication slot (`pg_drop_replication_slot`) using the dedicated `cp_slot_admin` role, so an abandoned slot cannot retain WAL indefinitely. This is an intentional deregistration, not incident remediation; the "never drop the slot as a first-line fix" rule in [debugging.md](debugging.md) still applies to incidents.
   3. Soft-deletes the `cdc_sources` row (`status = 'DELETED'`, `deleted_at`). The unique constraints on `name` and `connector_name` apply only to non-deleted rows, so the same names can be registered again.
   4. Writes an audit event.
 - **Success Response (`200 OK`):**
@@ -395,7 +396,7 @@ All failure responses below return the exact `{errorCode, message, logs, logsDum
 | `403` | `FORBIDDEN` | Valid JWT lacking required `cdc:*` scope |
 | `404` | `SOURCE_NOT_FOUND` | Unknown `sourceId` |
 | `404` | `SCHEMA_SUBJECT_NOT_FOUND` | Unknown Schema Registry subject |
-| `409` | `SOURCE_ALREADY_EXISTS` | Duplicate `name` or `connectorName` |
+| `409` | `SOURCE_ALREADY_EXISTS` | Duplicate active `name`, `connectorName`, or `slotName`, or a pre-existing unmanaged replication slot |
 | `409` | `IDEMPOTENCY_PAYLOAD_MISMATCH` | Reused `Idempotency-Key` with different method/path/body |
 | `409` | `IDEMPOTENCY_IN_PROGRESS` | Concurrent duplicate request with same `Idempotency-Key` |
 | `409` | `INVALID_STATE_TRANSITION` | e.g., triggering snapshot on a `PAUSED` or `DELETED` source, pausing/resuming or deleting a `DELETED` source |

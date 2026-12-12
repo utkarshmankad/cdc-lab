@@ -284,7 +284,7 @@ M04 and M07 depend only on M03, so they may proceed in parallel. M10 needs both 
 - **Verification:** Maven integration and contracts passed, including Flyway, PostgreSQL 16, live JWKS, authorization, idempotency and pagination. Merged API coverage reached 92.0% lines and 86.4% branches. Compose token smoke, OpenAPI parity with all 22 error codes, image and dependency scans, 106 Bats checks and nine policy tests passed.
 
 ### M08 — Source lifecycle endpoints
-- **Status:** PENDING
+- **Status:** IN_PROGRESS
 - **Depends on:** M07
 - **Branch:** `feat/m08-source-lifecycle`
 - **Sub-milestones:**
