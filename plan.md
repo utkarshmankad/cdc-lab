@@ -209,23 +209,30 @@ M04 and M07 depend only on M03, so they may proceed in parallel. M10 needs both 
   - [x] The bootstrap creates every table on the Compose stack, and a DuckDB `iceberg_scan` reads the empty tables.
 
 ### M05 — `cdc-sink` Bronze path, DLQ and offset discipline
-- **Status:** PENDING
+- **Status:** DONE (PR #11)
 - **Depends on:** M04
 - **Branch:** `feat/m05-sink-bronze-dlq`
 - **Sub-milestones:**
-  - [ ] M05.1 — Kafka Avro consumer:
+  - [x] M05.1 — Kafka Avro consumer:
     - manual `commitSync` only after the Iceberg commit;
     - micro-batch loop;
     - graceful shutdown.
-  - [ ] M05.2 — Bronze append of the raw envelope:
+  - [x] M05.2 — Bronze append of the raw envelope:
     - `before_json`, `after_json`, `source_op`, `source_lsn`, `source_ts_ms`, `is_snapshot`;
     - Kafka coordinates and `ingest_ts`.
-  - [ ] M05.3 — Tombstones are skipped and counted (`cdc_sink_tombstones_skipped_total`) and never sent to the DLQ. `DlqRouter` sends poison pills to `cdc.dlq` with sanitized error metadata and a correlation ID, then advances the offset.
-  - [ ] M05.4 — Micrometer metrics and Prometheus endpoint. `modules/cdc-sink/Dockerfile`: digest-pinned base, non-root, JVM flags.
-  - [ ] M05.5 — Unit tests: `DlqRouterTest`, `TombstoneHandlingTest`. IT (Kafka + Schema Registry + MinIO + iceberg-rest): Bronze append, a poison pill isolated while later records still succeed, and a tombstone producing no DLQ record.
-  - [ ] M05.6 — Add `cdc-sink` to `docker-compose.yml` (512 MiB).
+  - [x] M05.3 — Tombstones are skipped and counted (`cdc_sink_tombstones_skipped_total`) and never sent to the DLQ. `DlqRouter` sends poison pills to `cdc.dlq` with sanitized error metadata and a correlation ID, then advances the offset.
+  - [x] M05.4 — Micrometer metrics and Prometheus endpoint. `modules/cdc-sink/Dockerfile`: digest-pinned base, non-root, JVM flags.
+  - [x] M05.5 — Unit tests: `DlqRouterTest`, `TombstoneHandlingTest`. IT (Kafka + Schema Registry + MinIO + iceberg-rest): Bronze append, a poison pill isolated while later records still succeed, and a tombstone producing no DLQ record.
+  - [x] M05.6 — Add `cdc-sink` to `docker-compose.yml` (512 MiB).
+- **PR:** [PR #11](https://github.com/utkarshmankad/cdc-lab/pull/11).
+- **Verification:**
+  - **Tests:** 97 unit tests and `SinkBronzeIT` (Kafka, Schema Registry, MinIO, iceberg-rest) pass. `cdc-sink` coverage is 95% lines and 91% branches. SpotBugs finds 0.
+  - **Live:** a Debezium stream landed in Bronze, checked with DuckDB 2.0.1. One poison pill reached `cdc.dlq` and a tombstone did not. A catalog outage drained without loss. After an offset replay, row counts doubled and distinct `event_id` counts did not change.
+  - **Image:** non-root; trivy reports 0 fixable HIGH/CRITICAL findings.
+  - **Record:** [docs/m05-sink-bronze-dlq.md](docs/m05-sink-bronze-dlq.md). Remote Phase 16 must pass before owner review.
+- **Switches on CI:** none new.
 - **Done when:**
-  - [ ] A live Debezium stream lands in Bronze; an offset replay only appends duplicates to Bronze; coverage ≥ 80%.
+  - [x] A live Debezium stream lands in Bronze; an offset replay only appends duplicates to Bronze; coverage ≥ 80%.
 
 ### M06 — `cdc-sink` Silver path with LSN guard
 - **Status:** PENDING

@@ -280,3 +280,5 @@ Add the running sink: Debezium Avro events from Kafka are appended to Iceberg Br
 - **Images and dependencies:** the sink runs as non-root. Trivy reports 0 fixable HIGH/CRITICAL for the `cdc-sink` and `iceberg-rest` images, and the dependency and license policy passes. The existing Guava suppression is the only one.
 - **CI scripts and guards:** 110/110 Bats tests, shellcheck, actionlint, the PII, forbidden-file and workflow guards, gitleaks and the compose budget (6,336 MiB, with M07) pass.
 - **Not yet done:** remote Phase 16 must pass before the draft is marked ready.
+
+**PR:** [PR #11](https://github.com/utkarshmankad/cdc-lab/pull/11).

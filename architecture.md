@@ -305,3 +305,5 @@ M07 implementation and verification are recorded in [PR #10](https://github.com/
 - **Dependency overrides, no suppression:** Parquet 1.18.2 runs with Iceberg 1.12.0, which is built against 1.17.1, because 1.17.1 shades a Jackson with fixed HIGH findings. lz4-java 1.11.4, snappy-java 1.1.10.9 and commons-configuration2 2.15.1 are overridden for the same reason. `SinkBronzeIT` verifies the combination; review the overrides at each Iceberg upgrade.
 - **Image:** `modules/cdc-sink/Dockerfile` copies the packaged jar and `target/lib`, so Phase 12 scans exactly what Phase 5 built. JVM flags and the 512 MiB limit are those of §7.
 - **Impact:** the configured total is 6,336 MiB across 18 services, including the M07 API and token issuer. Evidence and Tentative RCAs: [M05 record](docs/m05-sink-bronze-dlq.md).
+
+**PR:** [PR #11](https://github.com/utkarshmankad/cdc-lab/pull/11).
