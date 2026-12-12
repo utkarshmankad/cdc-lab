@@ -367,7 +367,7 @@ Each micro-batch is now applied to the Silver tables: one current row per key, s
 | `design.md` | Align the outcome panel description with D16. |
 | `security.md` | Refer to the guard rules instead of restating them. |
 | `README.md` | Align the Silver summary with D16. |
-| `docs/m06-sink-silver.md` | New. Behaviour, metrics, upgrade note, acceptance evidence and four Tentative RCAs. |
+| `docs/m06-sink-silver.md` | New. Behaviour, metrics, upgrade note, acceptance evidence and five Tentative RCAs. |
 | `plan.md` | Record M06 and its amended guard rule. |
 | `CHANGELOG.md` | Record this inventory. |
 

@@ -11,6 +11,7 @@ import com.cdclab.sink.dlq.DlqRouter;
 import com.cdclab.sink.lakehouse.StorageTier;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -170,16 +171,16 @@ class SinkSilverIT {
         sql.execute("LOAD " + extension);
       }
       sql.execute("SET TimeZone = 'UTC'");
+      bind(duckDb, "SET VARIABLE s3_secret = ?", StorageTier.READONLY_S3_SECRET);
+      bind(duckDb, "SET VARIABLE s3_endpoint = ?", storage.s3Endpoint().getAuthority());
+      bind(duckDb, "SET VARIABLE rest_uri = ?", storage.restUri().toString());
       sql.execute(
-          "CREATE SECRET (TYPE s3, KEY_ID 'iceberg_readonly', SECRET '"
-              + StorageTier.READONLY_S3_SECRET
-              + "', ENDPOINT '"
-              + storage.s3Endpoint().getAuthority()
-              + "', URL_STYLE 'path', USE_SSL false, REGION 'us-east-1')");
+          "CREATE SECRET (TYPE s3, KEY_ID 'iceberg_readonly', SECRET getvariable('s3_secret'),"
+              + " ENDPOINT getvariable('s3_endpoint'), URL_STYLE 'path', USE_SSL false,"
+              + " REGION 'us-east-1')");
       sql.execute(
-          "ATTACH 'warehouse' AS lake (TYPE iceberg, URI '"
-              + storage.restUri()
-              + "', AUTHORIZATION_TYPE 'none')");
+          "ATTACH 'warehouse' AS lake (TYPE iceberg, URI getvariable('rest_uri'),"
+              + " AUTHORIZATION_TYPE 'none')");
       try (ResultSet result =
           sql.executeQuery(
               String.join(
@@ -208,6 +209,14 @@ class SinkSilverIT {
       }
     }
     return rows;
+  }
+
+  /** Binds a value that DDL statements, which take no parameters, then read as a variable. */
+  private static void bind(Connection duckDb, String sql, String value) throws SQLException {
+    try (PreparedStatement statement = duckDb.prepareStatement(sql)) {
+      statement.setString(1, value);
+      statement.execute();
+    }
   }
 
   private static String select(String table, String key, String values) {

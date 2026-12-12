@@ -85,6 +85,12 @@ The Silver tables gained the required column `source_commit_lsn`. The sink refus
 - **Root cause:** a console consumer was started inside the `schema-registry` container. Its second JVM exceeded the 320 MiB limit. **Confidence:** high; `OOMKilled=true`.
 - **Remediation:** restart the container, then the connector task. No slot or offset was touched. Diagnostic JVMs must run in their own container.
 
+### Tentative RCA 5: CodeQL failed the first CI run
+
+- **Observed symptoms:** Phase 10 reported two `java/concatenated-sql-query` errors, both in `SinkSilverIT`. All other applicable phases passed, except the Phase 16 gate that depends on them.
+- **Root cause:** the test concatenated the container addresses into DuckDB's `CREATE SECRET` and `ATTACH` statements. The values come from Testcontainers, so nothing was exploitable. **Confidence:** high.
+- **Remediation:** the values are bound with prepared `SET VARIABLE` statements and read with `getvariable`. No alert was dismissed or suppressed.
+
 ## Known limits
 
 - **Small files.** Every batch adds files and a snapshot to each table it changes, and nothing compacts or expires them yet. Table metadata and the index build at start-up grow with them.
