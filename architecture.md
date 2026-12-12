@@ -280,3 +280,11 @@ The Prometheus JMX exporter runs as an in-process `-javaagent` (no extra contain
 The API uses the existing control_plane database on postgres-control-plane. A separate cp_flyway role creates the seven domain tables and indexes in database.md §4. Explicit grants give cp_app_user DML on those tables only, keeping Flyway history and catalog data outside its permissions. The two roles add no containers or memory reservations. The new initialization script runs after catalog setup. For an existing M04 volume, set both new passwords in .env, recreate the database container with its volume intact and run the new role script once before migrating.
 
 The isolated PostgreSQL 16.16 check applied the baseline SQL directly and verified schema privileges, database isolation, client-scoped keys and 24-hour retention. Flyway application startup and the API acceptance checks remain pending. No PR has been opened.
+
+### 2026-12-12 — M07 API runtime and contracts
+
+Spring Boot 4 runs on Java 21 with a 384 MiB limit. The 192 MiB local OAuth server issues short-lived reader, operator and admin tokens. The API validates RS256 via JWKS, issuer, audience, lifetime, client, role and scope. Both host ports bind to loopback. Compose now reserves 5,824 MiB across 17 services.
+
+Flyway applies the baseline with the migration role. The runtime role reads sources in descending creation-time and UUID order using authenticated cursors. The shared error handler uses the bounded, sanitized request buffer. PostgreSQL stores client-scoped idempotency claims for 24 hours with hourly cleanup. M08 will use these claims for lifecycle mutations.
+
+The owner approved activating Phase 8 OpenAPI parity and full error-code equality in M07 and adding all seven endpoint-based Avro modes in M09. See the [verification and operating notes](docs/m07-control-plane.md).

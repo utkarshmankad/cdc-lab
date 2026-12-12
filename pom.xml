@@ -9,6 +9,7 @@
   <modules>
     <module>modules/common-observability</module>
     <module>modules/cdc-sink</module>
+    <module>modules/control-plane-api</module>
   </modules>
   <properties>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>

@@ -217,3 +217,7 @@ In addition to all 16 phases (no path filtering), the nightly run starts `traffi
 2. Such PRs are classified `ci` and run **all** phases (§3.3).
 3. A change that weakens any gate (removing a phase, lowering a threshold, adding a suppression class) requires a matching update to [specs.md](../specs.md) or [AGENTS.md](../AGENTS.md) in the same PR, per AGENTS.md §1.
 4. `scripts/ci/ci-gate.sh` and `scripts/ci/detect-state.sh` have tests (`scripts/ci/tests/`, run in Phase 4 via `bats`) covering: docs-only skip allowed, `ci` class forces all phases, unknown paths fail-safe to `java`, unexpected skip fails the gate, and `cancelled` fails the gate.
+
+### Phase 8 rollout approved on 2026-12-12
+
+M07 activates generated OpenAPI parity and full error-catalogue equality. M08 extends parity to lifecycle operations. M09 introduces the schema compatibility endpoint and requires the complete seven-mode Avro suite through that endpoint in the contracts profile. Every implemented contract remains subject to Phase 8.

@@ -1,0 +1,9 @@
+<FindBugsFilter>
+  <!-- security rationale: SPRING_ENDPOINT inventories the public controller method.
+       SecurityConfig enforces JWT and cdc:read before dispatch. SQL parameters are bound.
+       The integration suite verifies unauthorized access and pagination. -->
+  <Match><Class name="com.cdclab.controlplane.Sources"/><Method name="list"/><Bug pattern="SPRING_ENDPOINT"/></Match>
+  <!-- security rationale: This untrusted correlation header is parsed as a canonical UUID
+       or replaced with a new UUID. It never selects a principal or grants access. -->
+  <Match><Class name="com.cdclab.controlplane.ApiErrors"/><Method name="doFilterInternal"/><Bug pattern="SERVLET_HEADER"/></Match>
+</FindBugsFilter>

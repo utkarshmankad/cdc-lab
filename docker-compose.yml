@@ -18,7 +18,7 @@
 #     images take heap flags in *_HEAP_OPTS and the remaining flags in *_JVM_PERFORMANCE_OPTS.
 #   * Kafka safety: RF 3, min.insync.replicas 2, unclean leader election off; offsets and
 #     transaction-state topics RF 3 / ISR 2 (specs.md section 3.2).
-#   * No port is published to the host. Operators and scripts reach the services on the
+#   * Only the API and test issuer publish loopback ports. Operators and scripts reach the services on the
 #     cdc-net network (see scripts/ci/stack-health.sh).
 #   * Every long-running service has a healthcheck, so `docker compose up -d --wait` is
 #     deterministic. The one-shot minio-bootstrap is gated by service_completed_successfully.
@@ -138,6 +138,41 @@ x-connect-env: &connect-env
   KAFKA_JVM_PERFORMANCE_OPTS: "-XX:MaxMetaspaceSize=96m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC"
 
 services:
+  oauth2-server:
+    image: ghcr.io/navikt/mock-oauth2-server:8.0.1@sha256:f497ebdcebb1d63f23c38085549335824b67b833572e948110effa95948ce898
+    networks: [cdc-net]
+    ports: ["127.0.0.1:8085:8085"]
+    mem_limit: 192m
+    environment:
+      SERVER_PORT: "8085"
+      JSON_CONFIG_PATH: /config.json
+      JAVA_TOOL_OPTIONS: "-Xms64m -Xmx112m -XX:MaxMetaspaceSize=48m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC"
+    volumes:
+      - ./infra/oauth2-server/config.json:/config.json:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8085/default/jwks"]
+      interval: 5s
+      timeout: 4s
+      retries: 15
+  control-plane-api:
+    image: cdc-lab/control-plane-api:${CDC_IMAGE_TAG:-local}
+    build: ./modules/control-plane-api
+    networks: [cdc-net]
+    ports: ["127.0.0.1:8080:8080"]
+    mem_limit: 384m
+    depends_on:
+      postgres-control-plane: {condition: service_healthy}
+      oauth2-server: {condition: service_healthy}
+    environment:
+      JAVA_TOOL_OPTIONS: "-Xms160m -Xmx224m -XX:MaxMetaspaceSize=96m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC"
+      CDC_CP_APP_PASSWORD: "${CDC_CP_APP_PASSWORD:?required}"
+      CDC_CP_FLYWAY_PASSWORD: "${CDC_CP_FLYWAY_PASSWORD:?required}"
+      CDC_CURSOR_KEY: "${CDC_CURSOR_KEY:?required}"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/actuator/health"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
   zookeeper-1:
     <<: *zookeeper
     container_name: zookeeper-1
