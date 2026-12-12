@@ -97,3 +97,36 @@ Add the first Compose stack: ZooKeeper ×3, Kafka ×3 and Schema Registry with d
 **Verification:** On Colima, `docker compose up -d --wait` brings all 7 services healthy with no OOM. `stack-health.sh` passes. Killing each broker in turn keeps the `acks=all` round trip lossless (200/200), and the stack recovers after restart. The quorum check fails as expected when one ZooKeeper node is down. 81/81 CI-script Bats tests, shellcheck, actionlint, the compose budget, `compose config`, the PII/forbidden-file/workflow guards, gitleaks and whitespace checks pass. Maven (JDK 21) verify, SpotBugs and the coverage gate pass; Java is unchanged. Remote Phase 16 must pass before the draft is marked ready.
 
 **PR:** [PR #7](https://github.com/utkarshmankad/cdc-lab/pull/7).
+
+## 2026-12-12 — M03 source Postgres, Kafka Connect ×3 and Debezium
+
+Add the CDC source database, a hardened Kafka Connect image with Debezium, the three-worker Connect cluster and the reference connector config. The stack-health check now covers Connect group membership, the Debezium plugin and logical replication on the source.
+
+| File | Change and reason |
+|---|---|
+| `docker-compose.yml` | Add `postgres-source`: PostgreSQL 16.16 Alpine, digest-pinned, 384 MiB, logical WAL with an unlimited slot WAL keep, init scripts and a named volume. Add `connect-1..3`: the project Connect image, 512 MiB each with the JVM flags of architecture.md §7, distributed group `cdc-connect-cluster`, sessioned protocol, internal topics with RF 3 and ISR 2, Avro converters, the env config provider limited to `CDC_SOURCE_DB_PASSWORD`, a 10 s rebalance delay and a 10 s offset flush, and a `/health` healthcheck. Required credentials fail fast with a message to copy `.env.example`. |
+| `infra/kafka-connect/Dockerfile` | New. Builds on digest-pinned cp-kafka-connect 7.9.11 and adds SHA-256-verified Debezium PostgreSQL 3.7.1.Final. Pins the SHA-256 of the Avro converter jar. Restricts the plugin path. Applies the Phase 12 hardening: OS updates, removal of unused Confluent components, Guava 33.8.0 with failureaccess 1.0.3 in the converter plugin, and `pip` uninstalled. Runs as non-root `appuser`. |
+| `infra/kafka-connect/retail-pg-source.json` | New. The reference connector config: `topic.prefix=cdc`, signal table and source channel, 15 s heartbeat with a query that reads no column, `tombstones.on.delete=false`, `publication.autocreate.mode=disabled`, the password only as `${env:CDC_SOURCE_DB_PASSWORD}`, the snapshot excluding the write-only heartbeat table, and topics with RF 3 and ISR 2. |
+| `infra/postgres-source/01-roles.sh` | New. Creates the six least-privilege roles of security.md §4. Passwords come from the environment as `psql` variables. Revokes PUBLIC's `CONNECT` and `CREATE`. |
+| `infra/postgres-source/02-retail-schema.sql` | New. Creates the retail, signal, heartbeat and WAL-ballast tables of database.md §2, sets `REPLICA IDENTITY FULL`, creates the publication over exactly the 6 captured tables, makes `schema_evolver` the owner of the retail tables, and applies the grants. |
+| `.env.example` | Add synthetic passwords for the `postgres-source` bootstrap superuser and the five other source roles. |
+| `scripts/ci/compose-budget.sh` | Render Compose with `.env.example` when it exists. Required variables then resolve in Phase 3, and the result never depends on a developer's local `.env`. |
+| `scripts/ci/stack-health.sh` | Collect the Connect group, the plugin list of each worker, and a logical-replication probe of `postgres-source`. The probe runs from the `postgres-source` image, and its password is passed only through the environment. A failed probe still yields a report. |
+| `scripts/ci/lib/stack_health.py` | Add three checks: a Stable `connect` group with exactly members `connect-1..3`; the Debezium plugin on every worker; and `IDENTIFY_SYSTEM` on `retail` with `wal_level=logical`, the `REPLICATION` attribute and exactly the 6 published tables. |
+| `scripts/ci/lib/connect_group_probe.py` | New. A standard-library FindCoordinator/DescribeGroups v0 client, because `kafka-consumer-groups` rejects `connect` groups. |
+| `scripts/ci/tests/stack_health.bats` | Raise to 26 tests covering the new recorded reports and synthetic group, plugin, WAL, role, publication and password failures. |
+| `scripts/ci/tests/connect_group_probe_test.py` | New. Tests the probe against a fake broker: request encoding, response decoding, coordinator errors, an unreachable broker and truncated responses. |
+| `scripts/ci/tests/kafka_connect_config.bats` | New. Pins the connector options, the password placeholder, parity between the captured tables and the publication, the heartbeat snapshot exclusion, the digest-pinned non-root image, and the SHA-256 verification. |
+| `scripts/ci/tests/fixtures/stack-health/healthy.txt` | Re-record from the healthy M03 stack, which now includes the Connect and source sections. |
+| `scripts/ci/tests/fixtures/stack-health/broker-down.txt` | Re-record after `docker kill kafka-2` on the M03 stack. |
+| `scripts/ci/tests/fixtures/stack-health/zookeeper-down.txt` | Re-record after `docker kill zookeeper-1` on the M03 stack. |
+| `scripts/ci/tests/fixtures/stack-health/connect-down.txt` | New. Recorded after `docker kill connect-1`. |
+| `scripts/ci/tests/fixtures/stack-health/postgres-down.txt` | New. Recorded after `docker stop postgres-source`. |
+| `docs/m03-source-connect.md` | New. Records the configuration, privilege matrix, image hardening and findings, registration steps, health design, acceptance evidence, two sanitized Tentative RCAs, and an out-of-scope broker-restart observation. |
+| `architecture.md` | Append the M03 change-log entry: image pins, failover tuning, the least-privilege heartbeat design, Phase 12 hardening and the health design. |
+| `plan.md` | Tick the M03 sub-milestones and acceptance item, then mark M03 done with its PR and verification summary. |
+| `CHANGELOG.md` | Record this inventory. |
+
+**Verification:** On Colima, `docker compose up -d --wait` brings all 11 services healthy in about 30 s with no OOM kills, and `stack-health.sh` passes all 7 checks. With the connector registered by hand, inserts into the 4 retail tables and the heartbeat arrive as Avro on `cdc.public.*` with registered subjects. After `docker kill connect-1`, the task runs on a surviving worker 13–22 s later (three runs) from its stored offset, and the post-failover changes arrive with no loss or duplicates. The image is built locally, runs as non-root and has digest-pinned bases; `trivy image` finds 0 fixable HIGH/CRITICAL issues. 100/100 CI-script Bats tests pass, as do shellcheck, actionlint, `py_compile`, the compose budget (4,352 MiB), `compose config`, the PII, forbidden-file and workflow guards, and gitleaks. Maven (JDK 21) Spotless, Checkstyle, `verify -Pintegration`, SpotBugs and the coverage gate pass; Java is unchanged. Remote Phase 16 must pass before the draft is marked ready.
+
+**PR:** pending.

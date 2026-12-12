@@ -233,3 +233,29 @@ The Prometheus JMX exporter runs as an in-process `-javaagent` (no extra contain
   `scripts/ci/stack-health.sh` runs its JVM tools in a short-lived container from the broker image on `cdc-net`.
 - **Deferred:** the JMX exporter agent and the ZooKeeper Prometheus metrics provider are configured with Prometheus in M10.
 - **Impact:** the configured total is 2,432 MiB, well within the 8,192 MiB ceiling. Losing one broker kept an `acks=all` produce/consume round trip lossless, and so did losing one ZooKeeper node and one broker together. Evidence: [M02 HA Kafka record](docs/m02-kafka-ha.md).
+
+### 2026-12-12 — M03 source database, Kafka Connect ×3 and Debezium
+- **Decision:** add `postgres-source` (`postgres:16-alpine` 16.16, digest-pinned) and `connect-1..3`. The workers run a project image built from `infra/kafka-connect/Dockerfile`:
+  - base `confluentinc/cp-kafka-connect:7.9.11`, digest-pinned;
+  - **Debezium PostgreSQL 3.7.1.Final**, the latest stable release, SHA-256-verified against Maven Central;
+  - the base image's Confluent Avro converter 7.9.11, jar SHA-256-pinned.
+
+  Memory limits and JVM flags follow §7. The configured total is 4,352 MiB across 11 services, and Phase 3 now enforces Connect ×3.
+- **Connect configuration:**
+  - §5 settings: `group.id=cdc-connect-cluster`, `connect.protocol=sessioned`, and internal topics with RF 3 and `min.insync.replicas=2` (KIP-605 per-topic settings).
+  - Secrets: `EnvVarConfigProvider`, with an allowlist that admits only `CDC_SOURCE_DB_PASSWORD`.
+  - Failover tuning: `scheduled.rebalance.max.delay.ms=10000` and `offset.flush.interval.ms=10000`. With the Kafka defaults (300 s and 60 s), a killed worker's task stayed unassigned for 5 minutes, and an early crash re-ran the initial snapshot. Both diagnoses are recorded in [docs/m03-source-connect.md](docs/m03-source-connect.md). Measured failover is now 13–22 s, within the 30 s of testing.md §8.
+- **Heartbeat under least privilege:** security.md §4 grants `debezium_replicator` only `INSERT, UPDATE` on `cdc_heartbeat`. To honour it:
+  - `heartbeat.action.query` is `UPDATE public.cdc_heartbeat SET ts = now(), seq = txid_current()`, which reads no column;
+  - `snapshot.include.collection.list` leaves out `cdc_heartbeat`, because a snapshot would need `SELECT`. Heartbeat changes still stream from the WAL.
+
+  No privilege beyond security.md was granted. The only additions are `USAGE` on `wal_ballast_id_seq` for `traffic_gen_user`, which its `INSERT` grant needs for `BIGSERIAL`, and revoking PUBLIC's `CONNECT` on `retail` and `postgres` as hardening.
+- **Phase 12 image hardening (no gate relaxed):** the stock Confluent image had 69 HIGH/CRITICAL findings with a fix available. The build therefore:
+  - applies UBI 8 OS updates;
+  - removes Confluent components that a Connect worker never loads (Control Center, ACL, telemetry, monitoring interceptors, REST utils, Schema Registry server);
+  - replaces Guava 32.0.1 in the Avro converter plugin with SHA-256-verified 33.8.0-jre and failureaccess 1.0.3;
+  - uninstalls `pip`, whose vendored libraries were flagged.
+
+  The result has 0 such findings, with no `.trivyignore.yaml` entries. The trade-off is that the OS layer depends on the build date; the base stays digest-pinned, and Phase 12 rescans every build.
+- **Health design:** `stack-health.sh` gains three checks: Connect group membership through a stdlib Kafka-protocol probe (`kafka-consumer-groups` rejects `connect` groups), the Debezium plugin on each worker, and a logical-replication login on the source. Healthchecks still start no second JVM; the Connect workers use the Kafka 3.9 `GET /health` endpoint.
+- **Impact:** a connector registered by hand streams the 4 retail tables and the heartbeat as Avro to `cdc.public.*`, with registered subjects. `docker kill connect-1` moves the task to a surviving worker in about 20 s with no loss. M07 replaces hand registration with the control-plane API. Evidence: [M03 record](docs/m03-source-connect.md).
