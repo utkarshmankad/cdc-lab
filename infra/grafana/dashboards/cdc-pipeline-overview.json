@@ -1008,7 +1008,7 @@
     {
       "id": 12,
       "title": "Active Firing & Pending Alerts",
-      "description": "State of the three mandatory alerts.",
+      "description": "State of the three mandatory alerts and the two early warnings.",
       "type": "state-timeline",
       "datasource": {
         "type": "prometheus",
@@ -1111,6 +1111,28 @@
           },
           "expr": "max(ALERTS{alertname=\"CdcWalRetentionHigh\", alertstate=\"firing\"}) * 2 or max(ALERTS{alertname=\"CdcWalRetentionHigh\", alertstate=\"pending\"}) or vector(0)",
           "legendFormat": "CdcWalRetentionHigh",
+          "editorMode": "code",
+          "range": true
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(ALERTS{alertname=\"CdcSinkRestarting\", alertstate=\"firing\"}) * 2 or max(ALERTS{alertname=\"CdcSinkRestarting\", alertstate=\"pending\"}) or vector(0)",
+          "legendFormat": "CdcSinkRestarting",
+          "editorMode": "code",
+          "range": true
+        },
+        {
+          "refId": "E",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(ALERTS{alertname=\"CdcConsumerLagGrowing\", alertstate=\"firing\"}) * 2 or max(ALERTS{alertname=\"CdcConsumerLagGrowing\", alertstate=\"pending\"}) or vector(0)",
+          "legendFormat": "CdcConsumerLagGrowing",
           "editorMode": "code",
           "range": true
         }

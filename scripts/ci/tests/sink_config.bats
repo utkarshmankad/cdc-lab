@@ -6,7 +6,7 @@ load test_helper
 
 COMPOSE="$REPO_ROOT/docker-compose.yml"
 DOCKERFILE="$REPO_ROOT/modules/cdc-sink/Dockerfile"
-JVM_FLAGS="-Xms224m -Xmx320m -XX:MaxMetaspaceSize=96m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC"
+JVM_FLAGS="-Xms192m -Xmx256m -XX:MaxMetaspaceSize=96m -XX:ReservedCodeCacheSize=48m -XX:MaxDirectMemorySize=32m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC -Diceberg.worker.num-threads=2"
 
 # sink KEY -> that key of the cdc-sink service as JSON
 sink() {

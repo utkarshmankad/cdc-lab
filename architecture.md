@@ -145,6 +145,16 @@ Every row in `retail_silver.<table>` tracks `source_lsn` (`BIGINT`), `source_com
 
 4. **Failure Atomicity:** If MinIO or `iceberg-rest` fails mid-commit, Iceberg discards the uncommitted snapshot and Kafka offsets are **not** committed—causing `cdc-sink` to replay cleanly upon recovery without data loss or duplication.
 
+#### Table Maintenance
+Every micro-batch adds data files, position-delete files, a snapshot and a metadata file to each table it changes. `cdc-sink` cleans up behind itself:
+
+- **When:** after a batch whose offsets are committed, the sink looks at one table. It maintains the table once 100 files have been added since the last time (`CDC_SINK_COMPACTION_MIN_FILES`), at most every 30 s per table. After a run that took *t*, every table rests for 5 *t*, so maintenance gets at most about a sixth of the time. If several tables are due, the one that has grown most goes first, so none is starved.
+- **Compaction:** files with deletes and small files (below 1 MiB) are merged into files of up to 16 MiB, per partition, in one `RewriteFiles` commit. Clean files between the two sizes are merged once 16 have piled up.
+- **Expiry:** snapshots older than 5 minutes are dropped (`CDC_SINK_SNAPSHOT_MAX_AGE_MS`), together with the files only they need. At least 10 stay. A table that is no longer written keeps the files of its last minutes until the next run.
+- **Failure:** a failed run is counted (`cdc_sink_maintenance_failures_total`) and tried again. It never affects a batch.
+
+> **Decision D17 — the sink maintains its own tables (owner-approved, 2026-12-12, incident #16):** maintenance runs on the thread that writes the tables. A separate job would commit concurrently: every compaction would invalidate the row positions the sink remembers, and its next batch would fail validation and be retried. A second JVM would also not fit the memory budget. The price is a pause of up to a few seconds between two batches.
+
 ---
 
 ## 5. High-Availability & Failover Mechanics
@@ -193,7 +203,7 @@ The Prometheus JMX exporter runs as an in-process `-javaagent` (no extra contain
 | `kafka-1..3` (each) | 512 MiB | `-Xms256m -Xmx320m -XX:MaxMetaspaceSize=64m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC` |
 | `connect-1..3` (each) | 512 MiB | `-Xms256m -Xmx304m -XX:MaxMetaspaceSize=96m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC` (Debezium + Avro converter classes need the larger metaspace) |
 | `schema-registry` | 320 MiB | `-Xms128m -Xmx192m -XX:MaxMetaspaceSize=64m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC` |
-| `cdc-sink` | 512 MiB | `-Xms224m -Xmx320m -XX:MaxMetaspaceSize=96m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC` |
+| `cdc-sink` | 512 MiB | `-Xms192m -Xmx256m -XX:MaxMetaspaceSize=96m -XX:ReservedCodeCacheSize=48m -XX:MaxDirectMemorySize=32m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC -Diceberg.worker.num-threads=2` |
 | `control-plane-api` | 384 MiB | `-Xms160m -Xmx224m -XX:MaxMetaspaceSize=96m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC` |
 | `postgres-source` | 384 MiB | `shared_buffers=96MB`, `work_mem=4MB`, `max_connections=60` |
 | `postgres-control-plane` | 256 MiB | `shared_buffers=64MB`, `work_mem=4MB`, `max_connections=50` |
@@ -382,3 +392,13 @@ Both M08 decisions and their verification are included in [PR #12](https://githu
 - **Impact:** all 19 scrape targets are up; pausing the connector fires and resolves `CdcConnectorDown`. Evidence: [M10 record](docs/m10-observability.md).
 
 **PR:** [PR #15](https://github.com/utkarshmankad/cdc-lab/pull/15).
+
+### 2026-12-12 — Sink table maintenance and memory settings (incident #16, owner-approved)
+- **Problem:** nothing merged the files of the micro-batches. After 10 minutes of load the sink needed minutes to start, ran out of memory and was killed in a loop ([Runbook H](debugging.md)).
+- **Decision D17:** `cdc-sink` compacts its tables and expires snapshots itself, between batches (§4.2).
+- **Reading tables:** `LiveRows` opens every delete file once. Iceberg's generic reader opens it again for each data file it may apply to: 157,764 reads for a table of 4,000 rows.
+- **Row index:** a fingerprint of every key (about 16 bytes) tells new keys from known ones. Inserts no longer scan a table that has more rows than the index holds.
+- **Metadata:** the catalog keeps 20 metadata files per table. The bootstrap sets this on existing tables.
+- **Memory:** the limit stays 512 MiB. The heap shrinks from 320 to 256 MiB, and code cache and direct buffers are capped, so that all bounds together stay below the limit (§7).
+- **Alerts:** `CdcSinkRestarting` and `CdcConsumerLagGrowing` join the three mandatory alerts.
+- **Impact:** no new container, and no change of the table layout. Time travel is limited to about 5 minutes.

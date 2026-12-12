@@ -93,6 +93,7 @@ Among Snowflake, Apache Iceberg, and Amazon Athena:
      1. **Connector Down:** Connector or any required task is not `RUNNING` for > 1 minute.
      2. **Freshness SLO Breach:** `p95` end-to-end freshness > **5 minutes (300s)** **or** heartbeat staleness > 300s (the latter fires when events stop flowing entirely, where a rate-based histogram has no observations; heartbeats every 15s prevent false alarms during idle retail traffic).
      3. **WAL Retention Critical:** Source replication slot retained WAL > **1 GB (1,073,741,824 bytes)**.
+   - **Early-Warning Alert Rules** (owner-approved after incident #16): `CdcSinkRestarting` (2 or more sink restarts in 15 minutes) and `CdcConsumerLagGrowing` (lag above 10,000 records and rising for 1 minute).
 
 ---
 

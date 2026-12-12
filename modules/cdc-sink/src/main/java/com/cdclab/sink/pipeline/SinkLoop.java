@@ -45,6 +45,7 @@ public final class SinkLoop implements Runnable {
   private final Duration flushInterval;
   private final Sleeper sleeper;
   private final Clock clock;
+  private final Runnable maintenance;
   private volatile boolean running = true;
   private volatile Instant lastActivity;
 
@@ -59,6 +60,7 @@ public final class SinkLoop implements Runnable {
    * @param flushInterval longest time records wait for their micro-batch to fill
    * @param sleeper waits between retries
    * @param clock source of liveness timestamps
+   * @param maintenance runs after every batch whose offsets are committed; must not throw
    */
   public SinkLoop(
       Consumer<byte[], byte[]> consumer,
@@ -68,7 +70,8 @@ public final class SinkLoop implements Runnable {
       int batchSize,
       Duration flushInterval,
       Sleeper sleeper,
-      Clock clock) {
+      Clock clock,
+      Runnable maintenance) {
     this.consumer = Objects.requireNonNull(consumer, "consumer");
     this.topics = List.copyOf(Objects.requireNonNull(topics, "topics"));
     this.processor = Objects.requireNonNull(processor, "processor");
@@ -80,6 +83,7 @@ public final class SinkLoop implements Runnable {
     this.flushInterval = Objects.requireNonNull(flushInterval, "flushInterval");
     this.sleeper = Objects.requireNonNull(sleeper, "sleeper");
     this.clock = Objects.requireNonNull(clock, "clock");
+    this.maintenance = Objects.requireNonNull(maintenance, "maintenance");
     this.lastActivity = clock.instant();
   }
 
@@ -106,7 +110,9 @@ public final class SinkLoop implements Runnable {
               backoff.multipliedBy(2).compareTo(MAX_BACKOFF) > 0
                   ? MAX_BACKOFF
                   : backoff.multipliedBy(2);
+          continue;
         }
+        maintenance.run();
       }
     } catch (WakeupException wakeup) {
       if (running) {

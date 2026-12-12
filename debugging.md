@@ -122,9 +122,11 @@ Before applying remediation, record a **Tentative RCA** based on the findings ga
 - **Safe Remediation:** Tune batch size (`max.poll.records`) or GC flags (`-XX:MaxMetaspaceSize`) within the container's `mem_limit`; verify total Compose limits stay at **≤ 7,296 MiB** (`≤ 8,192 MiB` hard cap).
 
 ### Runbook H: `cdc-sink` Crash Loop, Rising Lag & Small-File Build-Up
-Written after [incident #16](https://github.com/utkarshmankad/cdc-lab/issues/16). The full record is at the end of this runbook.
+Written after [incident #16](https://github.com/utkarshmankad/cdc-lab/issues/16). The full record is at the end of this runbook. The sink has compacted its own tables since then (Decision D17 in [architecture.md §4.2](architecture.md)), so this situation now means that maintenance has stopped or cannot keep up.
 
 #### H.1 Symptoms
+- `CdcSinkRestarting` fires within seconds of the second restart, and `CdcConsumerLagGrowing` about a minute after the lag passes 10,000.
+- On Dashboard 3, "Iceberg Files per Table" only rises. Healthy tables look like a saw-tooth.
 - `CdcFreshnessP95Breach` fires. "Total Consumer Lag" rises in steps and never falls.
 - "Iceberg Commit Latency & Snapshot Rate" drops to zero. Commit latency and the freshness percentiles go **blank**. These panels are rates over 1 minute, and without commits there is nothing to calculate. Grafana is not broken. Read the heartbeat age and the lag instead.
 - "MinIO Storage" keeps growing although little is committed.
@@ -153,10 +155,11 @@ Run them in order. None of them changes anything.
    - `sum(clamp_min(kafka_consumergroup_lag{consumergroup="cdc-sink"}, 0))`
    - `sum by (layer) (rate(cdc_sink_iceberg_commit_duration_seconds_count[1m]))`
    - `resets(cdc_sink_batches_committed_total[1h])` gives a lower bound for the number of restarts; quick ones fall between two scrapes.
+   - `sum by (table, content) (cdc_sink_iceberg_files)` and `cdc_sink_maintenance_failures_total`: is the sink still compacting?
    - `sum by (area) (jvm_memory_committed_bytes{job="cdc-sink"})` and `process_resident_memory_bytes{job="cdc-sink"}`
-6. **What does the log say?** Filter the codec lines first: there are about 60,000 per restart.
+6. **What does the log say?** `Maintained a table: 161 files became 4` is a healthy compaction; `Table maintenance failed` comes with its cause.
    ```bash
-   docker logs cdc-sink 2>&1 | grep -v CodecPool | grep -E 'Committed snapshot|ScanReport|WARN|ERROR|AuthManagers' | tail -40 | cut -c1-300
+   docker logs cdc-sink 2>&1 | grep -E 'Maintained|maintenance|Committed snapshot|ScanReport|WARN|ERROR|AuthManagers' | tail -40 | cut -c1-300
    ```
    A new `AuthManagers Loading` line without an error before it means that the process was killed from outside.
 7. **Are the tables fragmented?** Every index build logs a `ScanReport`. Compare `resultDataFiles`, `resultDeleteFiles` (delete files summed over all data files) and the planning time.
@@ -167,7 +170,8 @@ Run them in order. None of them changes anything.
 #### H.3 Tentative RCA matrix
 - *Kernel kills of UID 10002, and `ScanReport`s with tens of thousands of delete files:* small-file build-up makes every start slow and memory-hungry (*High confidence*).
 - *Kernel kills, but short `ScanReport`s:* the JVM settings do not fit the limit under load (*High confidence*). Heap, metaspace, code cache, threads, GC and zstd buffers must all fit into `mem_limit`.
-- *No kills and no restarts, but single batches take tens of seconds:* a Silver table has more rows than `CDC_SINK_SILVER_INDEX_MAX_KEYS` (default 100,000). Every batch with unknown keys then scans the table (*Medium confidence*; derived from the code, not yet observed).
+- *No kills, but `cdc_sink_maintenance_failures_total` rises and files pile up:* compaction fails. The log names the cause, for example missing delete rights in MinIO, or another writer on the same tables (*High confidence*).
+- *No kills and no restarts, but Silver commits are slow:* many changes hit rows whose location is no longer in memory, because the table has far more rows than `CDC_SINK_SILVER_INDEX_MAX_KEYS`. Each such batch reads the key column of the table (*Medium confidence*).
 - *Restarts with an error or exit code 3 in the log:* not this runbook. Read the error.
 
 #### H.4 Safe remediation
@@ -190,7 +194,7 @@ Never reset offsets, drop the slot, or delete files in MinIO. Kafka holds every 
    ```
    With `kafka-ui` stopped, all limits together are 7,808 MiB, below the 8,192 MiB ceiling. **Do not start `kafka-ui` while this setting is active:** together they exceed the ceiling.
 4. Be patient. Lag stays flat while the index is built (2.5 minutes in incident #16), then falls quickly.
-5. **Do not go back to the committed settings while the tables are fragmented.** The next start would enter the loop again. Keep the override until the tables have been compacted. In a lab whose data may be thrown away, `docker compose down -v` is the alternative; it deletes **all** local data.
+5. Once lag is 0 and "Iceberg Files per Table" has dropped, recreate the sink with the committed settings: `docker compose up -d cdc-sink`. Versions from before Decision D17 do not compact; with those, keep the override, or the next start enters the loop again.
 
 #### H.5 Verification
 - [ ] Lag is 0, and `RestartCount` stays 0 during the drain.
@@ -270,4 +274,20 @@ All times are UTC. All data is synthetic.
 
 **Data check after recovery.** No live row differs between PostgreSQL and Silver: 4,202 products, 74,275 orders, 219,722 order items and 22,839 price changes. There are no duplicate `order_items` keys and no DLQ records.
 
-**Open follow-ups** (tracked in #16): compact Silver and expire snapshots; remove old metadata files after commits; make the JVM settings fit the limit; alert on sink restarts and rising lag.
+**Fix** (owner-approved, Decision D17 in [architecture.md §4.2](architecture.md)): the sink compacts its tables, expires snapshots, opens every delete file once, and has JVM bounds that fit its limit. Two alerts now warn early.
+
+**Proof of the fix** (same day, committed settings with 512 MiB, starting with the fragmented tables of this incident):
+
+| Check | Before | After |
+|---|---|---|
+| Files of the ten tables | 10,798 | 20, two minutes after the start |
+| Start to first commit | 2 min 34 s, with twice the memory | 5 s |
+| Highest memory, limit 512 MiB | killed 6 times | 464 MiB; the limit was never reached |
+| Sink killed under load | never caught up | caught up within 90 s |
+| First alert after the first kill (rules replayed on the recorded metrics) | 9.5 min | about 2.5 min (`CdcConsumerLagGrowing`) |
+
+- **Load:** 25 and 13 minutes of the random traffic that caused the incident, then 15 minutes at a constant rate of about 420 events per second. No restart except the deliberate ones, and no failed maintenance.
+- **Data:** afterwards 1,107,453 live rows were identical in PostgreSQL and Silver, with no duplicate keys. Bronze held exactly the 1,312,835 events of the Kafka topics. The DLQ was empty.
+- **Freshness (p95):** 4 to 6 s at up to 150 events per second. During bursts of 600 events per second and more it rose to about 50 s and recovered within two minutes.
+- **Limit found:** about 420 events per second is what the sink can sustain. Lag stayed near 7,000 and the p95 near 22 s, and the number of files still grew slowly. The performance test (M12) has to judge this.
+- **Not cleaned up:** metadata files that were already orphaned before the fix stay in MinIO. `docker compose down -v` removes them with all other data.

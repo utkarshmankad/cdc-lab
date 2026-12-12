@@ -1,4 +1,5 @@
-# The three mandatory alerts (specs.md section 3.6, design.md section 7).
+# The three mandatory alerts (specs.md section 3.6, design.md section 7), and two that warn before
+# the freshness SLO is breached (incident #16).
 #
 # The terms of each expression are aggregated to the same labels. An alert therefore keeps one
 # identity, and one entry in the control-plane history, when the term that matches changes.
@@ -47,3 +48,32 @@ groups:
             The source keeps more than 1 GiB of WAL for the slot. Restore the consumer of the slot;
             never drop the slot to free the space.
           runbook: "debugging.md, Runbook C"
+
+  - name: cdc-sink
+    rules:
+      # A killed sink restarts within seconds and looks healthy in between.
+      - alert: CdcSinkRestarting
+        expr: |
+          sum(changes(process_start_time_seconds{job="cdc-sink"}[15m])) >= 2
+        labels:
+          severity: critical
+        annotations:
+          summary: "cdc-sink restarted {{ $value }} times in 15 minutes"
+          description: >-
+            The sink is probably in a crash loop. Check the kernel log for out-of-memory kills;
+            the container status does not show them.
+          runbook: "debugging.md, Runbook H"
+
+      # A backlog that shrinks, for example after an outage, is not a problem.
+      - alert: CdcConsumerLagGrowing
+        expr: |
+          sum(clamp_min(kafka_consumergroup_lag{consumergroup="cdc-sink"}, 0)) > 10000
+            and deriv(sum(clamp_min(kafka_consumergroup_lag{consumergroup="cdc-sink"}, 0))[3m:15s]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "cdc-sink is {{ $value | humanize }} records behind and falling further back"
+          description: >-
+            The sink does not keep up with the change stream, or has stopped.
+          runbook: "debugging.md, Runbooks D and H"

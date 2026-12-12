@@ -16,7 +16,8 @@ Kafka offsets are still committed last. If one table fails, the whole batch is r
 The guard needs the stored position of each key, and the writer needs its file and row number. [`SilverIndex`](../modules/cdc-sink/src/main/java/com/cdclab/sink/silver/SilverIndex.java) keeps both in memory for each table. It is built by reading the table once at first use, and then follows the sink's own commits.
 
 - **Other writers.** The index belongs to one snapshot. If the table has moved on, the index is rebuilt. If another writer commits between the guard and the commit, Iceberg's validation rejects the commit and the batch is retried.
-- **Memory.** At most 100,000 rows per table are held (`CDC_SINK_SILVER_INDEX_MAX_KEYS`), least recently used first out. Beyond that, keys missing from the index are looked up in the table: slower, with the same result.
+- **Memory.** The location of at most 100,000 rows per table is held (`CDC_SINK_SILVER_INDEX_MAX_KEYS`), least recently used first out, plus a 16-byte fingerprint of every key. A key without a fingerprint is new and needs no lookup. A change to a row whose location was dropped is looked up in the table: slower, with the same result.
+- **Compaction.** When the sink merges files, it moves the index along ([architecture.md §4.2](../architecture.md)).
 
 ## Metrics added
 
@@ -93,5 +94,5 @@ The Silver tables gained the required column `source_commit_lsn`. The sink refus
 
 ## Known limits
 
-- **Small files.** Every batch adds files and a snapshot to each table it changes, and nothing compacts or expires them yet. Table metadata and the index build at start-up grow with them. Under 10 minutes of sustained load this led to [incident #16](https://github.com/utkarshmankad/cdc-lab/issues/16); see [Runbook H](../debugging.md).
+- **Small files (solved).** Every batch adds files and a snapshot to each table it changes. Under 10 minutes of sustained load this led to [incident #16](https://github.com/utkarshmankad/cdc-lab/issues/16). Since then the sink compacts its tables and expires snapshots.
 - **First transaction after the initial snapshot.** Debezium sends no commit LSN for it, so its own LSN is used. If it was already open while the replication slot was created and it updated a row the snapshot then read, that update could still be skipped.
