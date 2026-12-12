@@ -80,6 +80,14 @@ full_project() {
   [[ "$output" == *"compose"* ]]
 }
 
+@test "removing the Kafka Connect image that exists on the merge base fails Phase 1" {
+  full_project
+  run applicability pull_request "infra/kafka-connect/Dockerfile" \
+    $'pom.xml\ndocker-compose.yml\ninfra/kafka-connect/Dockerfile'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"connect_image"* ]]
+}
+
 @test "keeping every merge-base marker passes the one-way check" {
   full_project
   run applicability pull_request "README.md" $'pom.xml\ndocker-compose.yml\nscripts/ci/smoke.sh'
