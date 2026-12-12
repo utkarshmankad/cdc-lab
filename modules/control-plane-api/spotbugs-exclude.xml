@@ -10,4 +10,14 @@
        JWT before dispatch. Each method also checks its scope with PreAuthorize. Mutations
        require client-scoped keys and delete requires cdc:admin. No dataflow rules excluded. -->
   <Match><Class name="com.cdclab.controlplane.SourceController"/><Method name="~^(register|detail|pause|resume|delete)$"/><Bug pattern="SPRING_ENDPOINT"/></Match>
+  <!-- Endpoint inventory only. Method authorization enforces scopes and all writes use
+       per-client keys. The alert receiver instead requires a dedicated internal listener
+       and constant-time WebhookSecret verification. No dataflow checks are excluded. -->
+  <Match><Class name="com.cdclab.controlplane.HistoryController"/><Method name="~^(audits|dlq|experiments|alerts|snapshots)$"/><Bug pattern="SPRING_ENDPOINT"/></Match>
+  <Match><Class name="com.cdclab.controlplane.OperationsController"/><Method name="~^(snapshot|start|finish)$"/><Bug pattern="SPRING_ENDPOINT"/></Match>
+  <Match><Class name="com.cdclab.controlplane.SchemaController"/><Method name="~^(schema|configure|check)$"/><Bug pattern="SPRING_ENDPOINT"/></Match>
+  <Match><Class name="com.cdclab.controlplane.AlertController"/><Method name="receive"/><Bug pattern="SPRING_ENDPOINT"/></Match>
+  <!-- The untrusted Authorization value is hashed and compared in constant time
+       against the configured secret. No caller-supplied identity or role is accepted. -->
+  <Match><Class name="com.cdclab.controlplane.WebhookSecurity"/><Method name="lambda$alerts$4"/><Bug pattern="SERVLET_HEADER"/></Match>
 </FindBugsFilter>

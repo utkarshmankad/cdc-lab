@@ -350,3 +350,12 @@ Both M08 decisions and their verification are included in [PR #12](https://githu
 - **Impact:** no new service, memory limit or JVM flag changes. `hadoop-mapreduce-client-core` moves to the runtime classpath because the sink now reads Parquet. Evidence and Tentative RCAs: [M06 record](docs/m06-sink-silver.md).
 
 **PR:** [PR #13](https://github.com/utkarshmankad/cdc-lab/pull/13).
+
+### 2026-12-12 — M09 control-plane operations
+
+- The owner approved null-only snapshot filters. A write-scoped request locks the source row, checks RUNNING state and the registered retail table subset, records REQUESTED and writes an incremental execute-snapshot signal with cp_signal_writer. It never sends client SQL. There is no completion feed yet. History reports the persisted status and does not infer completion from signal insertion. Source and control-plane writes are separate PostgreSQL transactions. After an ambiguous failure, reconcile the signal ID before resubmitting.
+- Experiments record intent and results only. The owner approved POST and PATCH alongside GET, with an EXPERIMENT_NOT_FOUND response for unknown IDs. Experiment scripts own the actual disruptions. The API accepts only the five defined experiment types and numeric metric summaries.
+- Schema Registry checks use the subject mode or global fallback. Transitive checks target all versions. The owner approved corrected reader/writer test cases for BACKWARD and FORWARD. Only an admin can select NONE. The check route never registers candidates.
+- A Kafka consumer in control-plane-dlq-indexer reads cdc.dlq metadata headers and stores the original topic, partition, offset and sanitized diagnostics. It commits only after the batch is indexed. Unique Kafka coordinates make replay safe. Missing required headers prevent the batch from advancing and require inspection of the producer.
+- Alertmanager uses http://control-plane-api:8086/api/v1/alerts/webhook inside cdc-net. This extra Tomcat listener has no host port mapping. The separate chain accepts only the webhook POST with a constant-time secret check and rejects delivery on the host-facing API port. Sorted alert identities make retries independent of array order. The database stores a separate row per alert so grouped deliveries remain searchable.
+- The existing API container retains its 384 MiB limit and JVM settings. No new Compose services are required. The V1 tables and cursor indexes already cover these operations.

@@ -310,7 +310,7 @@ M04 and M07 depend only on M03, so they may proceed in parallel. M10 needs both 
 - **Verification:** Full integration build, static analysis, contracts and all 22 error codes passed. Merged API coverage was 507/554 lines and 194/233 branches. All 110 Bats tests, repository guards, dependency policy and API image scan passed. Compose registration, live Avro and Bronze readback, pause, resume, deletion, slot release and reuse with a fresh Bronze insert passed.
 
 ### M09 — Snapshots, schemas, DLQ and alert webhook
-- **Status:** PENDING
+- **Status:** IN_PROGRESS
 - **Depends on:** M08
 - **Branch:** `feat/m09-snapshots-schemas-dlq-webhook`
 - **Sub-milestones:**

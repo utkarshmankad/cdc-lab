@@ -71,15 +71,7 @@ public class Sources {
           String requested,
       @RequestParam(name = "cursor", required = false) String cursor,
       @RequestParam(name = "status", required = false) String status) {
-    int limit;
-    try {
-      limit = requested == null ? 20 : Integer.parseInt(requested);
-    } catch (NumberFormatException ex) {
-      throw new ApiFailure(400, "INVALID_LIMIT");
-    }
-    if (limit < 1 || limit > 100) {
-      throw new ApiFailure(400, "INVALID_LIMIT");
-    }
+    int limit = CollectionPage.limit(requested);
     CursorCodec.Position p = cursor == null ? null : codec.decode(cursor);
     List<Source> rows =
         db.sql(

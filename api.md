@@ -252,6 +252,7 @@ Inserts an `execute-snapshot` row into `postgres-source.public.debezium_signal` 
   "additionalCondition": null
 }
 ```
+- M09 accepts omitted or null `additionalCondition` only. Non-null filters return 400. Requests remain REQUESTED with null completedAt until an authoritative completion event is available. A signal insert alone is insufficient evidence of completion.
 - **Success Response (`202 Accepted`):**
 ```json
 {
@@ -280,10 +281,10 @@ Inserts an `execute-snapshot` row into `postgres-source.public.debezium_signal` 
       "snapshotId": "9a1c3f44-01e8-4a1c-823a-6d8d2b11e002",
       "signalId": "sig-9a1c3f44-01e8-4a1c-823a-6d8d2b11e002",
       "dataCollections": ["public.products", "public.orders"],
-      "status": "COMPLETED",
+      "status": "REQUESTED",
       "requestedBy": "cdc-lab-cli",
       "requestedAt": "2026-12-11T10:00:00Z",
-      "completedAt": "2026-12-11T10:00:42Z"
+      "completedAt": null
     }
   ],
   "page": {
@@ -380,6 +381,10 @@ Used directly during Schema Evolution Experiment (#3) to inspect or update Schem
 
 ---
 
+Alertmanager delivers to `http://control-plane-api:8086/api/v1/alerts/webhook` inside the Compose network. The host-facing API port rejects webhook deliveries.
+
+Experiment POST records a run with `experimentType` and optional `sourceId`. It returns 201 with a new `experimentId`, RUNNING status and start timestamp. It does not initiate disruptions. PATCH accepts status COMPLETED or FAILED and a `summary` object of numeric metrics, sets the end time and returns 200. A second terminal transition returns 409. GET lists these records by descending start time and identifier.
+
 ## 4. Failure Mode Catalogue (Complete Reference)
 
 All failure responses below return the exact `{errorCode, message, logs, logsDump}` envelope:
@@ -395,6 +400,7 @@ All failure responses below return the exact `{errorCode, message, logs, logsDum
 | `401` | `UNAUTHORIZED` | Missing, expired, or invalid-signature OAuth2 JWT |
 | `403` | `FORBIDDEN` | Valid JWT lacking required `cdc:*` scope |
 | `404` | `SOURCE_NOT_FOUND` | Unknown `sourceId` |
+| `404` | `EXPERIMENT_NOT_FOUND` | Unknown experiment identifier |
 | `404` | `SCHEMA_SUBJECT_NOT_FOUND` | Unknown Schema Registry subject |
 | `409` | `SOURCE_ALREADY_EXISTS` | Duplicate active `name`, `connectorName`, or `slotName`, or a pre-existing unmanaged replication slot |
 | `409` | `IDEMPOTENCY_PAYLOAD_MISMATCH` | Reused `Idempotency-Key` with different method/path/body |
