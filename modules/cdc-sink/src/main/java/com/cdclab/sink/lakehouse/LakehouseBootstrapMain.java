@@ -107,7 +107,7 @@ public final class LakehouseBootstrapMain {
    * @param properties catalog properties, at least {@code uri}
    * @return the initialised catalog
    */
-  static RESTCatalog restCatalog(Map<String, String> properties) {
+  public static RESTCatalog restCatalog(Map<String, String> properties) {
     RESTCatalog catalog = new RESTCatalog();
     try {
       catalog.initialize(CATALOG_NAME, properties);
