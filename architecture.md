@@ -108,22 +108,37 @@ flowchart TD
     DESER -->|"Tombstone (null value)"| TOMB["Skip + Increment\ncdc_sink_tombstones_skipped_total"]
     DESER -->|"Poison Pill / Corrupt"| DLQ["Produce to cdc.dlq\n+ Increment DLQ Metric"]
     DESER -->|"Valid Event"| BRONZE["1. Append to Iceberg Bronze\n(retail_bronze.table)"]
-    BRONZE --> GUARD["2. Deduplicate Batch & Check Silver LSN Guard\n(Compare incoming source_lsn & op vs Silver state)"]
+    BRONZE --> GUARD["2. Deduplicate Batch & Check Silver LSN Guard\n(Compare stream position & op vs Silver state)"]
     GUARD -->|"Stale LSN / Snapshot behind Live"| SKIP["Skip Mutation\n(Increment skipped metric)"]
-    GUARD -->|"Newer source_lsn"| SILVER["3. Atomic Iceberg v2 RowDelta\n(Position Delete old row + Write new Parquet row)"]
+    GUARD -->|"Comes after the stored event"| SILVER["3. Atomic Iceberg v2 RowDelta\n(Position Delete old row + Write new Parquet row)"]
     TOMB & DLQ & SKIP & SILVER --> COMMIT["4. Kafka commitSync()"]
 ```
 
 #### LSN Guard & Incremental Snapshot Precedence Rules
-Every row in `retail_silver.<table>` tracks `source_lsn` (`BIGINT`), `source_op` (`STRING`: `c`/`u`/`d`/`r`), `source_ts_ms` (`BIGINT`), `is_deleted` (`BOOLEAN`), and `deleted_at` (`TIMESTAMP`).
-1. **Within-Batch Coalescing:** Events for the same PK within a micro-batch are ordered by `(source_lsn ASC, source.sequence ASC)` (Debezium's `source.sequence` = `[lastCommitLsn, lsn]`). Live streaming ops (`c`/`u`/`d`) always supersede snapshot reads (`r`) if LSNs are equal or if the live event arrived at a newer LSN.
-2. **Cross-Batch Silver LSN Guard:** Before committing Silver `RowDelta`, `cdc-sink` checks the existing Silver `source_lsn` for each affected PK (cached per partition/table and verified against the current Iceberg snapshot):
-   - If `existing.source_lsn >= incoming.source_lsn`: **skip** (`skipped_duplicate_lsn` if equal; `skipped_snapshot_behind_live` if `op == 'r'` and the existing row's `source_op` is `c`/`u`/`d`). Target Silver state remains unchanged.
-   - If `incoming.source_lsn > existing.source_lsn` (or PK not yet in Silver):
+Every row in `retail_silver.<table>` tracks `source_lsn` (`BIGINT`), `source_commit_lsn` (`BIGINT`), `source_op` (`STRING`: `c`/`u`/`d`/`r`), `source_ts_ms` (`BIGINT`), `is_deleted` (`BOOLEAN`), and `deleted_at` (`TIMESTAMP`).
+
+`source_commit_lsn` is the first element of Debezium's `source.sequence`: the end of the last transaction that was streamed before the event. Where it is empty (the initial snapshot, and the first transaction after it), the event's own LSN stands in. Debezium streams transactions in commit order, so this value never decreases within a key.
+
+**"Comes after"** is defined for two events of the same primary key:
+
+| Incoming | Stored | The incoming event comes after when |
+|---|---|---|
+| live (`c`/`u`/`d`) | live | `incoming.source_lsn > existing.source_lsn` |
+| snapshot read (`r`) | snapshot read | `incoming.source_lsn > existing.source_lsn` |
+| live | snapshot read | `incoming.source_commit_lsn >= existing.source_commit_lsn` |
+| snapshot read | live | `incoming.source_commit_lsn > existing.source_commit_lsn` |
+
+1. **Within-Batch Coalescing:** Events for the same PK within a micro-batch are reduced to the last one under the same comparison, so a batch leaves the same row as its events would one by one.
+2. **Cross-Batch Silver Guard:** Before committing a Silver `RowDelta`, `cdc-sink` compares each change with the stored row of its PK (cached per table and verified against the current Iceberg snapshot):
+   - If the PK is not yet in Silver, or the incoming event comes after the stored one:
      - For `c`/`u`/`r`: write new Parquet row (`is_deleted = false`) and emit a v2 Position Delete for the old file+row offset (if an existing row was present).
-     - For `d`: write soft-delete Parquet row (`is_deleted = true`, `deleted_at = event_ts`, `source_lsn = incoming.source_lsn`) + Position Delete of old row, preserving the delete LSN against future replays.
+     - For `d`: write soft-delete Parquet row (`is_deleted = true`, `deleted_at = event_ts`, `source_lsn = incoming.source_lsn`) + Position Delete of old row, preserving the delete's position against future replays.
+   - Otherwise: **skip**. The outcome is `skipped_snapshot_behind_live` for a snapshot read on a live row, and `skipped_duplicate_lsn` for everything else. Silver remains unchanged.
 3. **Cross-Topic Tolerance:** Silver Iceberg tables enforce no cross-table foreign keys, preventing transient parent/child arrival skew between `orders`, `products`, `order_items`, and `price_changes` from failing batches.
-> **Decision D16 — pure LSN rule for snapshot reads:** An incremental-snapshot read (`r`) is treated like any other event: it is applied when `incoming.source_lsn > existing.source_lsn` and skipped otherwise. Debezium stamps snapshot chunks with the current stream position, so an `r` row with a higher LSN reflects the database state at or after the live row it replaces and can never be older. `skipped_snapshot_behind_live` counts only `r` events with `source_lsn ≤` the existing row's LSN where the existing row came from a live op (`c`/`u`/`d`). Rule 1's within-batch tie-break (live op wins at equal LSN) still applies.
+
+> **Decision D16 — snapshot reads (amended 2026-12-12, M06, owner-approved):** An incremental-snapshot read (`r`) is treated like any other event: it is applied when it comes after the stored event and skipped otherwise. Debezium stamps snapshot chunks with the current stream position. With version 3.7.1 that position is only in `source.sequence`, because `source.lsn` is empty.
+>
+> The original decision compared `source_lsn` alone, on the premise that a read with a higher LSN can never be older. That premise is false for a transaction that is open while the snapshot reads the row: its write has a lower LSN than the read, but it commits and is streamed afterwards. The pure LSN rule dropped such writes; this was reproduced on the live stack ([M06 record](docs/m06-sink-silver.md)). Live events and snapshot reads are therefore compared by commit order.
 
 4. **Failure Atomicity:** If MinIO or `iceberg-rest` fails mid-commit, Iceberg discards the uncommitted snapshot and Kafka offsets are **not** committed—causing `cdc-sink` to replay cleanly upon recovery without data loss or duplication.
 
@@ -323,3 +338,13 @@ The existing API service receives the slot-admin credential. There is no new ser
 The owner approved clearing the managed connector's source offsets only during intentional admin deletion. A live re-registration showed that an old source offset can reference WAL no longer retained after a slot drop. Before connector removal, verify the worker configuration against the registered lab source, stop it, wait for STOPPED with zero tasks, request the connector-specific offset reset and verify an empty offsets list. Abort on mismatch, timeout or remaining offsets. Only then remove the connector and release its slot. Re-registration starts a fresh initial snapshot and can emit previously seen rows. The sink consumer group's offsets remain unchanged.
 
 Both M08 decisions and their verification are included in [PR #12](https://github.com/utkarshmankad/cdc-lab/pull/12).
+
+### 2026-12-12 — M06 Silver path and amended LSN guard (owner decision)
+- **Decision approved by the owner in the M06 run:** D16 is amended. A live event and a snapshot read of the same row are ordered by commit LSN; two events of the same kind stay ordered by `source_lsn`. Rules and rationale are in §4.2.
+  - **Rejected:** letting snapshot reads only fill missing keys, because a re-snapshot could then not repair a row. Keeping the pure LSN rule, because it loses updates.
+  - **Clarification:** Debezium does not expose an event's own commit LSN. The value it sends is the end of the previously streamed transaction, which gives the same order.
+- **Layout:** all five Silver tables gain the required guard column `source_commit_lsn`. M04 tables have no such column, so the sink refuses to start on them. Recreate an existing local lakehouse with `docker compose down -v`.
+- **Snapshot positions:** for `r` events without `source.lsn`, the sink takes the LSN from `source.sequence`. M05 sent every incremental snapshot read to the DLQ.
+- **Writer:** each batch and table makes one validated `RowDelta` with position deletes. The guard reads an in-memory index of row positions, built from exactly the snapshot the commit is validated against, so a concurrent writer causes a retry and never a lost or duplicate row. The index holds 100,000 rows per table (`CDC_SINK_SILVER_INDEX_MAX_KEYS`); beyond that, unknown keys are looked up in the table.
+- **Poison pills:** an event whose row does not fit its Silver table goes to the DLQ before either layer is written, as Runbook E describes.
+- **Impact:** no new service, memory limit or JVM flag changes. `hadoop-mapreduce-client-core` moves to the runtime classpath because the sink now reads Parquet. Evidence and Tentative RCAs: [M06 record](docs/m06-sink-silver.md).

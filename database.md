@@ -160,7 +160,7 @@ Append-only raw CDC event tables (`products_raw`, `orders_raw`, `order_items_raw
 | `event_id` | `STRING` | Deterministic `topic:partition:offset` or UUID |
 | `record_key` | `STRING` | Primary key string |
 | `source_op` | `STRING` | `c`, `u`, `d`, `r` |
-| `source_lsn` | `LONG` | PostgreSQL WAL LSN (`source.lsn`) |
+| `source_lsn` | `LONG` | PostgreSQL WAL LSN (`source.lsn`; for incremental snapshot reads, which have none, the stream position in `source.sequence`) |
 | `source_tx_id` | `LONG` | Source transaction ID (`source.txId`, nullable) |
 | `source_ts_ms` | `LONG` | Source commit/event timestamp epoch ms |
 | `is_snapshot` | `BOOLEAN` | `true` when `op = 'r'` or `source.snapshot != 'false'` |
@@ -181,7 +181,8 @@ Deduplicated, current-state columnar tables using Iceberg v2 `merge-on-read` (`w
 #### Common CDC Guard & Soft-Delete Columns (present on all Silver tables)
 | Column | Iceberg Type | Purpose |
 |---|---|---|
-| `source_lsn` | `LONG NOT NULL` | Monotonic WAL LSN guard; prevents duplicate replays and stale snapshot overwrites |
+| `source_lsn` | `LONG NOT NULL` | WAL LSN of the last applied event; orders two live events, or two snapshot reads, and so prevents duplicate replays |
+| `source_commit_lsn` | `LONG NOT NULL` | End of the last transaction streamed before that event (`source.sequence`); orders a live event against a snapshot read ([architecture.md §4.2](architecture.md), D16). Never decreases |
 | `source_op` | `STRING NOT NULL` | Last applied operation (`c`, `u`, `d`, `r`) |
 | `source_ts_ms` | `LONG NOT NULL` | Source timestamp (epoch ms) for freshness & ordering diagnostics |
 | `is_snapshot` | `BOOLEAN NOT NULL` | `true` if last write came from snapshot read (`r`), `false` for live WAL |

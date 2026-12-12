@@ -240,8 +240,8 @@ M04 and M07 depend only on M03, so they may proceed in parallel. M10 needs both 
 - **Branch:** `feat/m06-sink-silver-lsn-guard`
 - **Sub-milestones:**
   - [ ] M06.1 — `BatchCoalescer`: keeps the last event per primary key within a micro-batch, in order.
-  - [ ] M06.2 — `SilverLsnGuard` (D16, pure LSN rule):
-    - apply only when `incoming.source_lsn > existing.source_lsn`;
+  - [ ] M06.2 — `SilverLsnGuard` (D16, as amended by the owner in this milestone):
+    - apply only when `incoming.source_lsn > existing.source_lsn`; between a live event and a snapshot read, compare `source_commit_lsn`;
     - `op='r'` never overwrites live `c`/`u`/`d`;
     - soft delete sets `is_deleted`, `deleted_at` and `source_lsn`.
   - [ ] M06.3 — Iceberg v2 merge-on-read upsert/delete writer for `products`, `orders`, `order_items`, `price_changes`. No cross-table foreign keys.

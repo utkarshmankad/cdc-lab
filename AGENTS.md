@@ -43,7 +43,8 @@ If a conflict or ambiguity is discovered between code and these specifications, 
 - **Target Store:** Target sink MUST write to **Apache Iceberg v2** (Parquet on MinIO via Iceberg REST Catalog)—never directly to PostgreSQL as the analytical target.
 - **Medallion Discipline:** Append raw CDC envelopes to `retail_bronze.*`; maintain deduplicated, LSN-guarded state in `retail_silver.*`.
 - **LSN Guard & Incremental Snapshot Safety:**
-  - Every Silver write MUST enforce `incoming.source_lsn > existing.source_lsn`.
+  - Every Silver write MUST enforce `incoming.source_lsn > existing.source_lsn` between two live events or two snapshot reads of a row.
+  - Between a live event and a snapshot read, the write MUST compare `source_commit_lsn` instead ([architecture.md §4.2](architecture.md), Decision D16 as amended in M06): a live event is applied at an equal or higher value, a snapshot read only at a higher one.
   - Incremental snapshot reads (`op = 'r'`) MUST NEVER overwrite newer live streaming writes (`c`, `u`, `d`).
   - Mutable Silver tables (`products`, `orders`, `order_items`) MUST perform soft deletes (`is_deleted = true`, `deleted_at`, `source_lsn`) rather than physical row removal without LSN retention.
 - **No Silver Foreign Keys:** Silver Iceberg tables MUST NOT enforce cross-table foreign keys.

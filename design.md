@@ -61,7 +61,7 @@ All dashboards are provisioned automatically as code via Grafana provisioning (`
 #### Row 4 — Iceberg Silver LSN Guard & Firing Alerts (`y=20, h=8`)
 | Panel | Type | Metric / PromQL | Visual Details |
 |---|---|---|---|
-| **Silver LSN Guard Outcomes (Idempotency & Snapshot Safety)** | Time Series (`w=12`) | `sum by (outcome) (rate(cdc_sink_silver_apply_total[1m]))` where `outcome ∈ {upserted, soft_deleted, skipped_duplicate_lsn, skipped_snapshot_behind_live, dlq_routed}` | Explicitly proves during Experiment #4 (Incremental Snapshot + Live Writes) that stale `op='r'` reads are `skipped_snapshot_behind_live` rather than overwriting live writes (pure LSN rule, Decision D16 in [architecture.md §4.2](architecture.md): only `r` events at or below a live row's LSN are skipped). |
+| **Silver LSN Guard Outcomes (Idempotency & Snapshot Safety)** | Time Series (`w=12`) | `sum by (outcome) (rate(cdc_sink_silver_apply_total[1m]))` where `outcome ∈ {upserted, soft_deleted, skipped_duplicate_lsn, skipped_snapshot_behind_live, dlq_routed}` | Explicitly proves during Experiment #4 (Incremental Snapshot + Live Writes) that stale `op='r'` reads are `skipped_snapshot_behind_live` rather than overwriting live writes (Decision D16 in [architecture.md §4.2](architecture.md): only `r` events that do not come after the live row in commit order are skipped). |
 | **Active Firing & Pending Alerts** | Alert List / State Timeline (`w=12`) | `ALERTS{alertname=~"CdcConnectorDown|CdcFreshnessP95Breach|CdcWalRetentionHigh"}` | Displays `inactive`, `pending`, and `firing` timelines for all 3 mandatory alerts. |
 
 ---
