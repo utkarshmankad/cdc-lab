@@ -167,8 +167,11 @@ svc("grafana", 256)
 exec(sys.argv[1])
 print(json.dumps(model))
 PY
-  COMPOSE_JSON_FILE="$BATS_TEST_TMPDIR/compose.json" python3 -I "$CI_DIR/lib/compose_budget.py"
+  COMPOSE_JSON_FILE="$BATS_TEST_TMPDIR/compose.json" REPO_ROOT="$BATS_TEST_TMPDIR" \
+    python3 -I "$CI_DIR/lib/compose_budget.py"
 }
+
+no_connect='for i in (1, 2, 3): del model["services"][f"connect-{i}"]'
 
 @test "compose-budget passes a compliant HA topology" {
   run compose_fixture "pass"
@@ -203,6 +206,32 @@ PY
   run compose_fixture 'model["services"]["grafana"].pop("mem_limit")'
   [ "$status" -eq 1 ]
   [[ "$output" == *"grafana: no memory limit"* ]]
+}
+
+@test "compose-budget defers the Connect tier before the Connect image exists (M02)" {
+  run compose_fixture "$no_connect"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Connect tier deferred"* ]]
+}
+
+@test "compose-budget requires 3 Connect workers once infra/kafka-connect/Dockerfile exists" {
+  mkdir -p "$BATS_TEST_TMPDIR/infra/kafka-connect"
+  touch "$BATS_TEST_TMPDIR/infra/kafka-connect/Dockerfile"
+  run compose_fixture "$no_connect"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"exactly 3 'connect-N' services, found 0"* ]]
+}
+
+@test "compose-budget rejects a partial Connect tier even before the Connect image exists" {
+  run compose_fixture 'del model["services"]["connect-3"]'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"exactly 3 'connect-N' services, found 2"* ]]
+}
+
+@test "compose-budget passes the repository's docker-compose.yml" {
+  run "$CI_DIR/compose-budget.sh" "$REPO_ROOT"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Compose budget passed."* ]]
 }
 
 @test "compose-budget wrapper is a no-op before docker-compose.yml exists" {

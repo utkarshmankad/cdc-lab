@@ -79,6 +79,9 @@ def capabilities(files: set[str]) -> dict[str, bool]:
         "compose": "docker-compose.yml" in files,
         "smoke_harness": "scripts/ci/smoke.sh" in files,
         "perf_harness": "scripts/experiments/perf-flash-sale.sh" in files,
+        # Not a phase marker: Phase 3 compose-budget requires connect-1..3 once this exists.
+        # Listed here so the one-way check below forbids removing it again.
+        "connect_image": "infra/kafka-connect/Dockerfile" in files,
     }
 
 

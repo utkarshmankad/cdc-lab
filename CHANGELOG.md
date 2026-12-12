@@ -66,3 +66,34 @@ Introduce the first runnable Java module and its enforced verification pipeline.
 **M01 CI follow-up:** `.github/workflows/ci.yml` now restores the Java/Maven dependency cache and resolves dependencies before Trivy. The first remote scan failed with Maven Central HTTP 429 on an imported BOM; `docs/m01-observability.md` records the diagnosis. No scanner or gate is bypassed. Actionlint and workflow-integrity checks pass after this edit.
 
 **M01 coverage CI follow-up:** `.github/workflows/ci.yml` transfers the successful integration job's resolved Maven repository to Phase 13 with a one-day artifact retention. This corrects the incomplete immutable cache behind a second Maven Central HTTP 429, documented in `docs/m01-observability.md`. Coverage inputs and the 80% line/branch requirement remain unchanged. Actionlint and workflow-integrity checks pass.
+
+## 2026-12-12 — M02 HA Kafka layer in Docker Compose
+
+Add the first Compose stack: ZooKeeper ×3, Kafka ×3 and Schema Registry with deterministic healthchecks, a reusable stack-health check, and the owner-approved Phase 3 rule that defers the Connect ×3 requirement until the Connect image exists.
+
+| File | Change and reason |
+|---|---|
+| `docker-compose.yml` | Add `zookeeper-1..3`, `kafka-1..3` and `schema-registry`. Confluent Platform 7.9.11 images are pinned by digest. Memory limits and JVM flags follow architecture.md §7. Kafka uses RF 3, ISR 2 and no unclean election, and the offsets and transaction topics use RF 3 / ISR 2. The `cdc-net` network has a fixed name, there are no host ports, volumes are named, and every service has a healthcheck. |
+| `infra/zookeeper/zk-ready.sh` | Add the ZooKeeper healthcheck. It passes only when `srvr` reports a leader or follower, and it starts no JVM. |
+| `infra/kafka/broker-ready.sh` | Add the broker healthcheck. It passes only on a successful raw `ApiVersions` reply, and it starts no JVM. |
+| `scripts/ci/stack-health.sh` | Add the stack-health check, reusable by the M11 smoke test. It collects ZooKeeper, broker, `__consumer_offsets` and Schema Registry state from a short-lived container on `cdc-net`, and can save or replay reports. |
+| `scripts/ci/lib/stack_health.py` | Add the evaluation of the collected report: quorum of 3 (1 leader + 2 followers), brokers 1–3, ISR 3 on every offsets partition, Schema Registry 200. Exit code 2 marks a malformed report. |
+| `scripts/ci/tests/stack_health.bats` | Add 13 regression tests. They use reports recorded from the real stack (healthy, broker killed, ZooKeeper node killed) and synthetic variants, plus wrapper behaviour. |
+| `scripts/ci/tests/fixtures/stack-health/healthy.txt` | Add the report recorded from the healthy M02 stack. |
+| `scripts/ci/tests/fixtures/stack-health/broker-down.txt` | Add the report recorded after `docker kill kafka-2`. |
+| `scripts/ci/tests/fixtures/stack-health/zookeeper-down.txt` | Add the report recorded after `docker kill zookeeper-1`. |
+| `scripts/ci/lib/compose_budget.py` | Require Connect ×3 only once `infra/kafka-connect/Dockerfile` exists or a `connect-N` service is declared, and still reject a partial tier (owner decision). All other checks are unchanged. |
+| `scripts/ci/compose-budget.sh` | Pass the repository root to the evaluator so it can find the Connect-image marker. Correct the comment about the milestone that introduces the Compose file. |
+| `scripts/ci/lib/detect_state.py` | Make `infra/kafka-connect/Dockerfile` a one-way Phase 1 marker, so the Connect requirement cannot be switched off again. |
+| `scripts/ci/tests/repo_guards.bats` | Add tests for the deferred Connect tier, the enforced Connect tier, a partial Connect tier, and the repository's real Compose file. Pin the fixture's repository root. |
+| `scripts/ci/tests/detect_state.bats` | Add a test that removing the Connect-image marker fails Phase 1. |
+| `.github/ci-cd-rules.md` | Document the staged Connect requirement in Phase 3 and the extra one-way marker in §3.2. |
+| `.env.example` | Add `COMPOSE_PROJECT_NAME=cdc-lab`, a synthetic, non-secret value. |
+| `docs/m02-kafka-ha.md` | Document the configuration, health design, usage, acceptance evidence and a sanitized Tentative RCA for a local network-pool failure. |
+| `architecture.md` | Append the M02 change-log entry: image pins, the approved gate clarification, the health design and deferred metrics. |
+| `plan.md` | Tick the M02 sub-milestones and acceptance items, then mark M02 done with its PR and verification summary. |
+| `CHANGELOG.md` | Record this inventory. |
+
+**Verification:** On Colima, `docker compose up -d --wait` brings all 7 services healthy with no OOM. `stack-health.sh` passes. Killing each broker in turn keeps the `acks=all` round trip lossless (200/200), and the stack recovers after restart. The quorum check fails as expected when one ZooKeeper node is down. 81/81 CI-script Bats tests, shellcheck, actionlint, the compose budget, `compose config`, the PII/forbidden-file/workflow guards, gitleaks and whitespace checks pass. Maven (JDK 21) verify, SpotBugs and the coverage gate pass; Java is unchanged. Remote Phase 16 must pass before the draft is marked ready.
+
+**PR:** [PR #7](https://github.com/utkarshmankad/cdc-lab/pull/7).

@@ -3,13 +3,19 @@
 Validates the rendered Compose model (all profiles) against AGENTS.md section 3.1
 and .github/ci-cd-rules.md Phase 3:
   * every service declares a memory limit; the sum is <= 8,192 MiB
-  * exactly 3 zookeeper-N, 3 kafka-N and 3 connect-N services
+  * exactly 3 zookeeper-N and 3 kafka-N services
+  * exactly 3 connect-N services once the Kafka Connect image exists
+    (infra/kafka-connect/Dockerfile, delivered by M03) or once any connect-N service is
+    declared; before that the Connect tier does not exist yet (M02) and is reported as
+    deferred. Phase 1 treats infra/kafka-connect/Dockerfile as a one-way marker, so the
+    requirement can never be switched off again once it applies.
   * Kafka brokers: default.replication.factor=3, min.insync.replicas=2,
     unclean.leader.election.enable=false
   * every Java service sets -Xms, -Xmx, -XX:MaxMetaspaceSize, -XX:+ExitOnOutOfMemoryError
 
 Input: JSON from `docker compose --profile '*' config --format json`
        on stdin, or the file named by COMPOSE_JSON_FILE.
+       REPO_ROOT (default: current directory) locates infra/kafka-connect/Dockerfile.
 """
 
 from __future__ import annotations
@@ -20,6 +26,7 @@ import re
 import sys
 
 CEILING_MIB = 8192
+CONNECT_IMAGE_MARKER = "infra/kafka-connect/Dockerfile"
 JAVA_SERVICE_RE = re.compile(
     r"^(zookeeper-\d+|kafka-\d+|connect-\d+|schema-registry|cdc-sink|control-plane-api|iceberg-rest|oauth2-server|traffic-generator)$"
 )
@@ -57,7 +64,7 @@ def env_map(service: dict) -> dict[str, str]:
     return {k: "" if v is None else str(v) for k, v in env.items()}
 
 
-def evaluate(model: dict) -> list[str]:
+def evaluate(model: dict, connect_image_present: bool) -> list[str]:
     errors: list[str] = []
     services: dict = model.get("services") or {}
     total = 0
@@ -75,6 +82,9 @@ def evaluate(model: dict) -> list[str]:
 
     for prefix in ("zookeeper", "kafka", "connect"):
         count = sum(1 for n in services if re.fullmatch(rf"{prefix}-\d+", n))
+        if prefix == "connect" and count == 0 and not connect_image_present:
+            print(f"Connect tier deferred: no connect-N service and no {CONNECT_IMAGE_MARKER} yet (M03)")
+            continue
         if count != 3:
             errors.append(f"expected exactly 3 '{prefix}-N' services, found {count}")
 
@@ -96,7 +106,9 @@ def evaluate(model: dict) -> list[str]:
 def main() -> int:
     path = os.environ.get("COMPOSE_JSON_FILE")
     raw = open(path, encoding="utf-8").read() if path else sys.stdin.read()
-    errors = evaluate(json.loads(raw))
+    root = os.environ.get("REPO_ROOT", ".")
+    connect_image_present = os.path.isfile(os.path.join(root, CONNECT_IMAGE_MARKER))
+    errors = evaluate(json.loads(raw), connect_image_present)
     if errors:
         print("Compose budget FAILED:")
         for error in errors:

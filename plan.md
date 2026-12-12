@@ -118,30 +118,33 @@ M04 and M07 depend only on M03, so they may proceed in parallel. M10 needs both 
 ## Stage 2 — Streaming platform
 
 ### M02 — HA Kafka layer in Docker Compose
-- **Status:** PENDING
+- **Status:** DONE (PR #7)
 - **Depends on:** M01
 - **Branch:** `feat/m02-kafka-ha`
 - **Sub-milestones:**
-  - [ ] M02.1 — `docker-compose.yml` with network `cdc-net`:
+  - [x] M02.1 — `docker-compose.yml` with network `cdc-net`:
     - `zookeeper-1..3`, latest supported Confluent Platform 7.x.
     - `kafka-1..3`: RF 3, `min.insync.replicas` 2, unclean leader election off. Offsets and transaction topics RF 3 / ISR 2.
     - `schema-registry`.
     - Every image pinned by digest. `mem_limit` and JVM flags exactly as in [architecture.md §7](architecture.md).
-  - [ ] M02.2 — Healthchecks for every service, so `docker compose up -d --wait` is deterministic.
-  - [ ] M02.3 — `scripts/ci/lib/stack_health.py` plus `stack-health.sh` (reusable by M11's smoke test):
+  - [x] M02.2 — Healthchecks for every service, so `docker compose up -d --wait` is deterministic.
+  - [x] M02.3 — `scripts/ci/lib/stack_health.py` plus `stack-health.sh` (reusable by M11's smoke test):
     - quorum has 3 members;
     - 3 brokers registered;
     - topic `__consumer_offsets` has ISR 3;
     - Schema Registry `/subjects` returns 200.
     - With `bats` tests against recorded fixtures.
-  - [ ] M02.4 — `.env.example` additions, synthetic values only.
+  - [x] M02.4 — `.env.example` additions, synthetic values only.
+- **PR:** [PR #7](https://github.com/utkarshmankad/cdc-lab/pull/7).
+- **Verified baseline:** Confluent Platform 7.9.11 (cp-zookeeper, cp-kafka, cp-schema-registry), digest-pinned; configured total 2,432 MiB. Owner decision (2026-12-12): Phase 3 requires Connect ×3 once `infra/kafka-connect/Dockerfile` exists or any `connect-N` service is declared; that Dockerfile is a one-way Phase 1 marker ([docs/m02-kafka-ha.md](docs/m02-kafka-ha.md)).
+- **Verification:** On Colima, `docker compose up -d --wait` brings all 7 services healthy in about 16 s with no OOM. `stack-health.sh` passes. Killing each of `kafka-1`, `kafka-2` and `kafka-3` in turn keeps the `acks=all` round trip lossless (200/200 each time), and the stack is healthy again after restart. The quorum check fails as expected when one ZooKeeper node is down. 81/81 CI-script Bats tests, shellcheck, actionlint, the compose budget, `compose config`, the PII/forbidden-file/workflow guards and gitleaks pass. Maven (JDK 21) verify, SpotBugs and the coverage gate pass; Java is unchanged. Remote Phase 16 must pass before owner review.
 - **Switches on CI:**
   - Phase 3 `compose-budget.sh` for real: budget, 3×3 topology, Kafka safety settings, JVM flags.
   - Phase 4 `docker compose config`.
 - **Done when:**
-  - [ ] `docker compose up -d --wait` is healthy on Colima.
-  - [ ] `stack-health.sh` passes.
-  - [ ] Killing any one broker keeps a produce/consume round trip working with `acks=all`. Recorded in the PR's Verification section.
+  - [x] `docker compose up -d --wait` is healthy on Colima.
+  - [x] `stack-health.sh` passes.
+  - [x] Killing any one broker keeps a produce/consume round trip working with `acks=all`. Recorded in the PR's Verification section.
 
 ### M03 — Source Postgres, Kafka Connect ×3 and Debezium
 - **Status:** PENDING
