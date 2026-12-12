@@ -402,3 +402,5 @@ Both M08 decisions and their verification are included in [PR #12](https://githu
 - **Memory:** the limit stays 512 MiB. The heap shrinks from 320 to 256 MiB, and code cache and direct buffers are capped, so that all bounds together stay below the limit (§7).
 - **Alerts:** `CdcSinkRestarting` and `CdcConsumerLagGrowing` join the three mandatory alerts.
 - **Impact:** no new container, and no change of the table layout. Time travel is limited to about 5 minutes.
+
+**PR:** [PR #18](https://github.com/utkarshmankad/cdc-lab/pull/18).

@@ -282,7 +282,7 @@ All times are UTC. All data is synthetic.
 |---|---|---|
 | Files of the ten tables | 10,798 | 20, two minutes after the start |
 | Start to first commit | 2 min 34 s, with twice the memory | 5 s |
-| Highest memory, limit 512 MiB | killed 6 times | 464 MiB; the limit was never reached |
+| Highest memory, limit 512 MiB | killed 6 times | 466 MiB; the limit was never reached |
 | Sink killed under load | never caught up | caught up within 90 s |
 | First alert after the first kill (rules replayed on the recorded metrics) | 9.5 min | about 2.5 min (`CdcConsumerLagGrowing`) |
 

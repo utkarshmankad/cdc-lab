@@ -519,3 +519,5 @@ Add the observability stack: metrics from every service, the three mandatory ale
 - **Live:** the fragmented tables of incident #16 went from 10,798 files to 20 within the committed 512 MiB. After 53 minutes of load, with one forced kill, 1,107,453 live rows and 1,312,835 events were identical to the source. Details in Runbook H ([debugging.md](debugging.md)).
 - **CI scripts and guards:** 122/122 Bats tests, including the alert unit tests, shellcheck, the PII and forbidden-file guards, gitleaks and the compose budget (7,808 MiB, unchanged) pass.
 - **Image:** Trivy reports 0 fixable HIGH/CRITICAL findings for `cdc-sink`.
+
+**PR:** [PR #18](https://github.com/utkarshmankad/cdc-lab/pull/18).
