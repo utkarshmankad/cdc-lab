@@ -400,6 +400,16 @@ jobs:
       - name: Install trivy
         if: ${{ hashFiles('pom.xml') != '' }}
         run: scripts/ci/install-tools.sh trivy
+      - name: Restore Java dependency cache for the scanner
+        if: ${{ hashFiles('pom.xml') != '' }}
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Resolve the full Maven model and dependencies before scanning
+        if: ${{ hashFiles('pom.xml') != '' }}
+        run: ./mvnw -B -ntp test-compile
       - name: Maven dependency tree (vulnerabilities with a fix, GPL/AGPL licenses)
         if: ${{ hashFiles('pom.xml') != '' }}
         run: |
