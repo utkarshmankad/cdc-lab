@@ -292,3 +292,5 @@ The owner approved activating Phase 8 OpenAPI parity and full error-code equalit
 ### 2026-12-12 — M07 dependency review
 
 The owner selected EPL-2.0 for Logback classic and core 1.6.6 in the API module and Jakarta Annotation API 3.0.0 in the API and parent POMs. Phase 11 requires a fresh review on 2027-03-11 or a version change. The API image scan reported zero fixable high or critical vulnerabilities in Alpine and the packaged application.
+
+M07 implementation and verification are recorded in [PR #10](https://github.com/utkarshmankad/cdc-lab/pull/10).

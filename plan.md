@@ -252,27 +252,29 @@ M04 and M07 depend only on M03, so they may proceed in parallel. M10 needs both 
 ## Stage 4 — Control plane
 
 ### M07 — Control-Plane API foundation
-- **Status:** IN_PROGRESS
+- **Status:** DONE
 - **Depends on:** M03
 - **Branch:** `feat/m07-control-plane-foundation`
 - **Sub-milestones:**
-  - [ ] M07.1 — `modules/control-plane-api` (Spring Boot 4, Java 21), with Flyway against `postgres-control-plane` and the baseline schema from [database.md](database.md).
-  - [ ] M07.2 — `oauth2-server` (mock-oauth2-server, fixed issuer). Resource-server chain: RS256 + JWKS, scopes `cdc:read`, `cdc:write`, `cdc:admin`. Public paths per [specs.md §5.2](specs.md).
-  - [ ] M07.3 — Shared error handling using the `common-observability` envelope, so every 4xx and 5xx returns `{errorCode, message, logs, logsDump}`. Error catalogue from [api.md §4](api.md).
-  - [ ] M07.4 — `IdempotencyService`:
+  - [x] M07.1 — `modules/control-plane-api` (Spring Boot 4, Java 21), with Flyway against `postgres-control-plane` and the baseline schema from [database.md](database.md).
+  - [x] M07.2 — `oauth2-server` (mock-oauth2-server, fixed issuer). Resource-server chain: RS256 + JWKS, scopes `cdc:read`, `cdc:write`, `cdc:admin`. Public paths per [specs.md §5.2](specs.md).
+  - [x] M07.3 — Shared error handling using the `common-observability` envelope, so every 4xx and 5xx returns `{errorCode, message, logs, logsDump}`. Error catalogue from [api.md §4](api.md).
+  - [x] M07.4 — `IdempotencyService`:
     - keyed by `(client_id, key)`, SHA-256 request hash;
     - a replay returns the stored response;
     - a different payload or an in-flight request returns 409; a missing key returns 400;
     - records kept 24 h.
-  - [ ] M07.5 — `CursorCodec`: opaque, tamper-evident cursor, rejected with 400 when altered. Shared pagination model.
-  - [ ] M07.6 — First resource, read-only `GET /api/v1/sources` (empty page). `contracts/openapi.yaml` committed. `scripts/ci/openapi-parity.sh` diffs the generated spec against the contract, and the contract's `errorCode` set against api.md.
-  - [ ] M07.7 — Tests:
+  - [x] M07.5 — `CursorCodec`: opaque, tamper-evident cursor, rejected with 400 when altered. Shared pagination model.
+  - [x] M07.6 — First resource, read-only `GET /api/v1/sources` (empty page). `contracts/openapi.yaml` committed. `scripts/ci/openapi-parity.sh` diffs the generated spec against the contract, and the contract's `errorCode` set against api.md.
+  - [x] M07.7 — Tests:
     - Unit: `IdempotencyServiceTest`, `CursorCodecTest`, `ScopeAuthorizationTest`.
     - IT (Postgres 16 + mock-oauth2-server): 401/403 handling, error envelope, idempotency replay and 409.
-  - [ ] M07.8 — Dockerfile, Compose services `control-plane-api` (384 MiB) and `oauth2-server` (192 MiB).
+  - [x] M07.8 — Dockerfile, Compose services `control-plane-api` (384 MiB) and `oauth2-server` (192 MiB).
 - **Switches on CI:** Phase 8 (`contracts/openapi.yaml`).
 - **Done when:**
-  - [ ] A token from `oauth2-server` with `Host: oauth2-server:8085` authenticates against the API on the Compose stack, and Phase 8 parity passes.
+  - [x] A token from `oauth2-server` with `Host: oauth2-server:8085` authenticates against the API on the Compose stack, and Phase 8 parity passes.
+- **PR:** [PR #10](https://github.com/utkarshmankad/cdc-lab/pull/10)
+- **Verification:** Maven integration and contracts passed, including Flyway, PostgreSQL 16, live JWKS, authorization, idempotency and pagination. Merged API coverage reached 92.0% lines and 86.4% branches. Compose token smoke, OpenAPI parity with all 22 error codes, image and dependency scans, 106 Bats checks and nine policy tests passed.
 
 ### M08 — Source lifecycle endpoints
 - **Status:** PENDING

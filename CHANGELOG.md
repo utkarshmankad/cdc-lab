@@ -215,3 +215,5 @@ Java filenames below are relative to the control-plane-api module's com.cdclab.c
 - `config/dependency-license-exceptions.json` records the owner-approved EPL-2.0 selections for Logback 1.6.6 and Jakarta Annotation API 3.0.0 until 2027-03-11.
 - `scripts/ci/tests/dependency_policy_test.py` checks the approved manifests, other paths, version drift and expiry.
 - `.github/ci-cd-rules.md`, `architecture.md` and `CHANGELOG.md` document the decision and scope.
+
+[PR #10](https://github.com/utkarshmankad/cdc-lab/pull/10) updates the M07 checklist and verification summary in `plan.md` and links the implementation in `architecture.md` and `CHANGELOG.md`.
