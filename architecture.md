@@ -321,3 +321,5 @@ The existing API service receives the slot-admin credential. There is no new ser
 ### 2026-12-12 — M08 source offsets on deregistration
 
 The owner approved clearing the managed connector's source offsets only during intentional admin deletion. A live re-registration showed that an old source offset can reference WAL no longer retained after a slot drop. Before connector removal, verify the worker configuration against the registered lab source, stop it, wait for STOPPED with zero tasks, request the connector-specific offset reset and verify an empty offsets list. Abort on mismatch, timeout or remaining offsets. Only then remove the connector and release its slot. Re-registration starts a fresh initial snapshot and can emit previously seen rows. The sink consumer group's offsets remain unchanged.
+
+Both M08 decisions and their verification are included in [PR #12](https://github.com/utkarshmankad/cdc-lab/pull/12).
