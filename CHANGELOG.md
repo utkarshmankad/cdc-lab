@@ -457,3 +457,13 @@ Add the observability stack: metrics from every service, the three mandatory ale
 - **Images:** Trivy reports 0 fixable HIGH/CRITICAL findings for the two rebuilt project images. Third-party images are listed in [docs/m10-observability.md](docs/m10-observability.md).
 
 **PR:** [PR #15](https://github.com/utkarshmankad/cdc-lab/pull/15).
+
+## 2026-12-12 — Runbook for the cdc-sink crash loop (incident #16)
+
+| File | Change and reason |
+|---|---|
+| `debugging.md` | Add Runbook H: detection, RCA matrix, remediation, verification and the full record of incident #16. Runbooks D and G point to `RestartCount`, because `OOMKilled` is reset by a restart. |
+| `docs/m06-sink-silver.md` | Link the known small-file limit to the incident. |
+| `CHANGELOG.md` | Record this inventory. |
+
+**Verification:** every detection command was run against the live stack. The remediation restored the service: lag fell from 206,869 to 0, the alert resolved, and Silver equals PostgreSQL row by row. No code or configuration changes.
