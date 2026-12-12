@@ -379,3 +379,21 @@ Each micro-batch is now applied to the Silver tables: one current row per key, s
 - **Not run locally:** `ControlPlaneContractIT` and the full 18-service stack. Remote Phase 16 must pass before the draft is marked ready.
 
 **PR:** [PR #13](https://github.com/utkarshmankad/cdc-lab/pull/13).
+
+### 2026-12-12 — M09 control-plane verification
+
+**Tentative RCA, Compose startup.** Kafka 1 exited with NodeExists for /brokers/ids/1 while both other brokers and all three ZooKeeper nodes were healthy. The old ephemeral owner expired in the ZooKeeper logs eight seconds after the failed registration. Startup stopped before Connect and the sink, leaving 1,712 bytes retained on the inactive slot. Confidence is high that the previous session outlived the first startup attempt. Retry startup after expiry without deleting state, then verify the broker, task, slot and data flow.
+
+**Changed files**
+
+- `api.md`, `testing.md`, `architecture.md` and `plan.md` record the approved snapshot limits, experiment lifecycle, Avro reader/writer cases, internal listener and M09 progress. `CHANGELOG.md` tracks the file inventory and verification.
+- `docker-compose.yml` supplies signal writer and webhook credentials by environment reference. The API module's `pom.xml` adds dependencies for Kafka and integration tests. `spotbugs-exclude.xml` limits endpoint inventory matches to the secured methods and one servlet header match to the secret comparison. The verifier hashes the untrusted header and uses constant-time comparison.
+- `ApiContract.java` and `contracts/openapi.yaml` include the experiment lookup error and updated API contract. `Mutations.java` and `SourceController.java` share client-scoped idempotency. `Sources.java` and `CollectionPage.java` share limit validation.
+- `OperationsController.java` signals snapshots and records experiment runs. `SchemaController.java` checks and configures compatibility. `DlqIndexer.java` persists sanitized metadata. `HistoryController.java` paginates histories.
+- `WebhookSecurity.java`, `AlertWebhookVerifier.java` and `AlertController.java` isolate, authenticate and deduplicate alert groups. `AlertWebhookVerifierTest.java` and `ControlPlaneContractIT.java` exercise delivery, authorization, persistence and all seven registry modes.
+
+**Verification findings.** Broker startup succeeded after session expiry. A source detail request briefly returned 502 while Connect returned 404 for the new connector's status. Retrying after worker assignment succeeded. The registry can return a negative compatibility response for malformed input. The API maps invalid schemas to 400 and valid incompatibilities to 422. Additional test cases brought branch coverage above the unchanged 80% gate after an initial 79.5% result.
+
+**Snapshot delivery.** On the M08 base, the M05 sink rejected two incremental reads missing `source.lsn`. The API indexed the sanitized DLQ metadata. A separate fresh Compose stack with the M06 sink from PR #13 (35e0d75) processed one product create and one incremental read with zero product DLQ entries. Deploy the M06 sink for this path. M09 tracks the signal as REQUESTED until a completion feed exists.
+
+[PR #14](https://github.com/utkarshmankad/cdc-lab/pull/14) records the M09 checklist in `plan.md` and verification in `architecture.md` and `CHANGELOG.md`. Full Maven integration and coverage gates passed with 918/995 API lines and 320/375 branches covered. Nine contract tests exercised all seven registry modes. OpenAPI parity matched all 23 error codes. Dependency policy, API image scan, repository guards and 110 Bats tests passed.

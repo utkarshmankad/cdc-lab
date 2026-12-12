@@ -1,12 +1,10 @@
 package com.cdclab.controlplane;
 
 import com.cdclab.observability.ErrorResponse;
-import com.cdclab.observability.RequestLogBuffer;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
-import java.util.UUID;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -19,7 +17,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
-import tools.jackson.databind.json.JsonMapper;
 
 @RestController
 @RequestMapping(value = "/api/v1/sources", produces = "application/json")
@@ -59,48 +56,12 @@ import tools.jackson.databind.json.JsonMapper;
 public class SourceController {
   record Reason(String reason) {}
 
-  private static final JsonMapper JSON = new JsonMapper();
   private final SourceLifecycle service;
-  private final IdempotencyService keys;
+  private final Mutations keys;
 
-  SourceController(SourceLifecycle service, IdempotencyService keys) {
+  SourceController(SourceLifecycle service, Mutations keys) {
     this.service = service;
     this.keys = keys;
-  }
-
-  private static UUID id(String text) {
-    if (text.matches("[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}")) {
-      return UUID.fromString(text);
-    }
-    throw new ApiFailure(400, "INVALID_UUID");
-  }
-
-  private ResponseEntity<String> execute(
-      String actor, String key, Object body, int status, java.util.function.Supplier<Object> work) {
-    var req =
-        ((org.springframework.web.context.request.ServletRequestAttributes)
-                org.springframework.web.context.request.RequestContextHolder
-                    .currentRequestAttributes())
-            .getRequest();
-    return keys.execute(
-        actor,
-        key,
-        req.getMethod(),
-        req.getRequestURI(),
-        body == null ? null : JSON.writeValueAsString(body),
-        () -> {
-          try {
-            return new IdempotencyService.Result(status, JSON.writeValueAsString(work.get()));
-          } catch (ApiFailure failure) {
-            org.slf4j.LoggerFactory.getLogger(SourceController.class)
-                .warn("Source mutation rejected");
-            var logs = (RequestLogBuffer) req.getAttribute(RequestLogBuffer.class.getName());
-            return new IdempotencyService.Result(
-                failure.status,
-                JSON.writeValueAsString(
-                    ErrorResponse.from(failure.code, failure.code.replace('_', ' '), logs)));
-          }
-        });
   }
 
   @PostMapping("")
@@ -116,7 +77,7 @@ public class SourceController {
           @RequestHeader(name = "Idempotency-Key", required = false)
           String key) {
     String actor = principal.getClaimAsString("client_id");
-    return execute(actor, key, body, 201, () -> service.register(body, actor));
+    return keys.execute(actor, key, body, 201, () -> service.register(body, actor));
   }
 
   @GetMapping("/{sourceId}")
@@ -126,7 +87,7 @@ public class SourceController {
       description = "detail source",
       content = @Content(schema = @Schema(implementation = SourceLifecycle.Detail.class)))
   public SourceLifecycle.Detail detail(@PathVariable("sourceId") String sourceId) {
-    return service.get(id(sourceId));
+    return service.get(Mutations.id(sourceId));
   }
 
   @PostMapping("/{sourceId}/pause")
@@ -143,7 +104,8 @@ public class SourceController {
           @RequestHeader(name = "Idempotency-Key", required = false)
           String key) {
     String actor = principal.getClaimAsString("client_id");
-    return execute(actor, key, body, 200, () -> service.transition(id(sourceId), actor, true));
+    return keys.execute(
+        actor, key, body, 200, () -> service.transition(Mutations.id(sourceId), actor, true));
   }
 
   @PostMapping("/{sourceId}/resume")
@@ -160,7 +122,8 @@ public class SourceController {
           @RequestHeader(name = "Idempotency-Key", required = false)
           String key) {
     String actor = principal.getClaimAsString("client_id");
-    return execute(actor, key, body, 200, () -> service.transition(id(sourceId), actor, false));
+    return keys.execute(
+        actor, key, body, 200, () -> service.transition(Mutations.id(sourceId), actor, false));
   }
 
   @DeleteMapping("/{sourceId}")
@@ -176,6 +139,6 @@ public class SourceController {
           @RequestHeader(name = "Idempotency-Key", required = false)
           String key) {
     String actor = principal.getClaimAsString("client_id");
-    return execute(actor, key, null, 200, () -> service.delete(id(sourceId), actor));
+    return keys.execute(actor, key, null, 200, () -> service.delete(Mutations.id(sourceId), actor));
   }
 }

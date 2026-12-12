@@ -29,6 +29,7 @@ public class ApiContract {
                           "UNAUTHORIZED",
                           "FORBIDDEN",
                           "SOURCE_NOT_FOUND",
+                          "EXPERIMENT_NOT_FOUND",
                           "SCHEMA_SUBJECT_NOT_FOUND",
                           "SOURCE_ALREADY_EXISTS",
                           "IDEMPOTENCY_PAYLOAD_MISMATCH",

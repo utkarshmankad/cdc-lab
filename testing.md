@@ -49,8 +49,8 @@ Executed via `mvn verify -Pintegration` using **Testcontainers** so CI PR builds
 
 1. **OpenAPI Contract Check:** Generates the OpenAPI 3 specification from `control-plane-api` and semantically diffs it against the committed `contracts/openapi.yaml` (all endpoints, pagination schemas, `Idempotency-Key` header requirements, `{errorCode, message, logs, logsDump}` error schemas). The `errorCode` set in `contracts/openapi.yaml` must equal the catalogue in [api.md §4](api.md).
 2. **Avro Schema Compatibility Suite:** Automated test suite run through `POST /api/v1/schemas/{subject}/compatibility-check` (which proxies Schema Registry's `POST /compatibility/subjects/{subject}/versions/latest` or `/versions` for `*_TRANSITIVE`) verifying:
-   - `BACKWARD` (default): adding optional column with default passes (`200`, `compatible: true`); deleting a required column without default fails (`422 SCHEMA_INCOMPATIBLE`).
-   - `FORWARD`: deleting optional column passes; adding required column without default fails.
+   - `BACKWARD` (default): adding optional column with default passes (`200`, `compatible: true`); adding a required column without default fails (`422 SCHEMA_INCOMPATIBLE`).
+   - `FORWARD`: adding a field passes because the previous reader ignores it. Removing a field required by that reader without a default fails.
    - `FULL`: only mutually backward+forward changes pass.
    - `NONE`: all valid Avro schemas accepted (setting `NONE` requires `cdc:admin`).
    - `BACKWARD_TRANSITIVE`, `FORWARD_TRANSITIVE`, `FULL_TRANSITIVE`: compatibility checked against *all* prior versions (v1, v2, v3), catching regressions hidden between v1 and v3.
