@@ -54,6 +54,8 @@ public final class ApiErrors extends OncePerRequestFilter {
       throws IOException {
     if (ex instanceof ApiFailure f) {
       write(req, res, f.status, f.code);
+    } else if (ex instanceof org.springframework.http.converter.HttpMessageNotReadableException) {
+      write(req, res, 400, "VALIDATION_ERROR");
     } else if (ex instanceof org.springframework.web.ErrorResponse e
         && e.getStatusCode().is4xxClientError()) {
       write(req, res, e.getStatusCode().value(), "VALIDATION_ERROR");

@@ -168,6 +168,7 @@ services:
       JAVA_TOOL_OPTIONS: "-Xms160m -Xmx224m -XX:MaxMetaspaceSize=96m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC"
       CDC_CP_APP_PASSWORD: "${CDC_CP_APP_PASSWORD:?required}"
       CDC_CP_FLYWAY_PASSWORD: "${CDC_CP_FLYWAY_PASSWORD:?required}"
+      CDC_SLOT_ADMIN_PASSWORD: "${CDC_SLOT_ADMIN_PASSWORD:?required}"
       CDC_CURSOR_KEY: "${CDC_CURSOR_KEY:?required}"
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/actuator/health"]

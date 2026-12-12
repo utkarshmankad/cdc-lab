@@ -6,4 +6,8 @@
   <!-- security rationale: This untrusted correlation header is parsed as a canonical UUID
        or replaced with a new UUID. It never selects a principal or grants access. -->
   <Match><Class name="com.cdclab.controlplane.ApiErrors"/><Method name="doFilterInternal"/><Bug pattern="SERVLET_HEADER"/></Match>
+  <!-- security rationale: Endpoint inventory only. SecurityConfig validates the client and
+       JWT before dispatch. Each method also checks its scope with PreAuthorize. Mutations
+       require client-scoped keys and delete requires cdc:admin. No dataflow rules excluded. -->
+  <Match><Class name="com.cdclab.controlplane.SourceController"/><Method name="~^(register|detail|pause|resume|delete)$"/><Bug pattern="SPRING_ENDPOINT"/></Match>
 </FindBugsFilter>

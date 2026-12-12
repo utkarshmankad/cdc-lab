@@ -284,21 +284,23 @@ M04 and M07 depend only on M03, so they may proceed in parallel. M10 needs both 
 - **Verification:** Maven integration and contracts passed, including Flyway, PostgreSQL 16, live JWKS, authorization, idempotency and pagination. Merged API coverage reached 92.0% lines and 86.4% branches. Compose token smoke, OpenAPI parity with all 22 error codes, image and dependency scans, 106 Bats checks and nine policy tests passed.
 
 ### M08 — Source lifecycle endpoints
-- **Status:** PENDING
+- **Status:** DONE
 - **Depends on:** M07
 - **Branch:** `feat/m08-source-lifecycle`
 - **Sub-milestones:**
-  - [ ] M08.1 — `ConnectorConfigBuilder`, which derives the [api.md](api.md) connector config with the password only as a `${env:…}` placeholder. `SourceValidation`: SSRF host/port allowlist.
-  - [ ] M08.2 — Kafka Connect client with failover across `connect-1..3`.
-  - [ ] M08.3 — `POST /sources` (returns 201 `UNASSIGNED`), `GET /sources/{id}`, `pause`, `resume`. State-transition rules with `INVALID_STATE_TRANSITION`.
-  - [ ] M08.4 — `DELETE /sources/{id}` (`cdc:admin`): removes the connector, drops the replication slot through `cp_slot_admin`, and leaves the name re-registrable via partial unique indexes.
-  - [ ] M08.5 — Audit trail rows for every mutation.
-  - [ ] M08.6 — Tests:
+  - [x] M08.1 — `ConnectorConfigBuilder`, which derives the [api.md](api.md) connector config with the password only as a `${env:…}` placeholder. `SourceValidation`: SSRF host/port allowlist.
+  - [x] M08.2 — Kafka Connect client with failover across `connect-1..3`.
+  - [x] M08.3 — `POST /sources` (returns 201 `UNASSIGNED`), `GET /sources/{id}`, `pause`, `resume`. State-transition rules with `INVALID_STATE_TRANSITION`.
+  - [x] M08.4 — `DELETE /sources/{id}` (`cdc:admin`): removes the connector, drops the replication slot through `cp_slot_admin`, and leaves the name re-registrable via partial unique indexes.
+  - [x] M08.5 — Audit trail rows for every mutation.
+  - [x] M08.6 — Tests:
     - Unit: `ConnectorConfigBuilderTest`, `SourceValidationTest`.
     - IT (WireMock for 3 Connect URLs): register, list across more than one page, pause, resume, delete, re-register.
     - Contract updated.
 - **Done when:**
-  - [ ] A source registered through the API streams end to end on the Compose stack; the M03 hand-registration path is retired.
+  - [x] A source registered through the API streams end to end on the Compose stack; the M03 hand-registration path is retired.
+- **PR:** [PR #12](https://github.com/utkarshmankad/cdc-lab/pull/12)
+- **Verification:** Full integration build, static analysis, contracts and all 22 error codes passed. Merged API coverage was 507/554 lines and 194/233 branches. All 110 Bats tests, repository guards, dependency policy and API image scan passed. Compose registration, live Avro and Bronze readback, pause, resume, deletion, slot release and reuse with a fresh Bronze insert passed.
 
 ### M09 — Snapshots, schemas, DLQ and alert webhook
 - **Status:** PENDING

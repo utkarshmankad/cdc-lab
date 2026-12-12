@@ -324,5 +324,6 @@ Every collection queried by cursor pagination (`GET /api/v1/sources`, `GET /api/
 - `idx_dlq_events_cursor ON dlq_events (indexed_at DESC, dlq_event_id DESC)`
 - `uq_dlq_events_offset ON dlq_events (kafka_topic, kafka_partition, kafka_offset)` (UNIQUE)
 - `uq_cdc_sources_name_active ON cdc_sources (name) WHERE status <> 'DELETED'` (UNIQUE)
+- `uq_cdc_sources_slot_active ON cdc_sources (slot_name) WHERE status <> 'DELETED'` (UNIQUE, single source cluster)
 - `uq_cdc_sources_connector_active ON cdc_sources (connector_name) WHERE status <> 'DELETED'` (UNIQUE)
 - `idx_idempotency_expires_at ON idempotency_records (expires_at)` (for scheduled TTL cleanup)

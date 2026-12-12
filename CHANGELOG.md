@@ -282,3 +282,34 @@ Add the running sink: Debezium Avro events from Kafka are appended to Iceberg Br
 - **Not yet done:** remote Phase 16 must pass before the draft is marked ready.
 
 **PR:** [PR #11](https://github.com/utkarshmankad/cdc-lab/pull/11).
+
+### 2026-12-12 — M08 source lifecycle
+
+The abbreviated Java filenames refer to the control-plane-api module's com.cdclab.controlplane package in main or test. Resource paths are relative to that module.
+
+| Files | Change and purpose |
+| --- | --- |
+| `plan.md` | Track M08 independently from the other milestone branches. |
+| `architecture.md`, `database.md`, `api.md` | Record the owner-approved active-slot constraint, registration boundary, deletion sequence and conflict response. |
+| `infra/kafka-connect/retail-source-request.json`, `docs/m03-source-connect.md` | Supply the README's credential-free API request and retire the direct Connect registration instructions. |
+| `docker-compose.yml` | Pass the separate slot-admin credential to the API. |
+| `modules/control-plane-api/pom.xml` | Package the connector template without Maven filtering and add WireMock for tests. |
+| `src/main/resources/db/migration/V2__active_slot.sql` | Enforce one active owner per slot while permitting reuse after deletion. |
+| `SourceValidation.java`, `ConnectorConfigBuilder.java` | Validate the lab boundary and derive a fixed, credential-free Connect configuration. |
+| `ConnectClient.java`, `SourceSlots.java` | Try three workers, observe state and restrict slot operations to the configured source. |
+| `SourceLifecycle.java`, `SourceController.java` | Expose five operations with idempotency, row locking, audit records and soft deletion. |
+| `SecurityConfig.java`, `ApiErrors.java`, `src/main/resources/application.properties` | Enforce method scopes, reject unknown fields and map malformed JSON to the shared 400 response. |
+| `modules/control-plane-api/spotbugs-exclude.xml` | Identify only the five reviewed endpoint inventory findings with their security rationale. |
+| `SourceValidationTest.java`, `ConnectorConfigBuilderTest.java` | Test host and table restrictions, secret handling and connector invariants. |
+| `ControlPlaneContractIT.java`, `contracts/openapi.yaml` | Exercise the lifecycle through HTTP with PostgreSQL, OAuth and three WireMock workers. Publish the generated contract. |
+| `CHANGELOG.md` | Record the file inventory and verification. |
+
+**Tentative RCA.** The first API suite returned 500 on an invalid host and encountered a unique-index error in the older pagination fixture. Spring wrapped constructor validation in a message conversion exception, and the fixture reused a slot for two sources. Confidence is high. Mapping conversion failures to 400 and assigning distinct test slots resolved both. The suite now separately asserts that duplicate and unmanaged slots receive 409. Checkstyle also rejected wildcard imports and missing braces. Static analysis identified mutable constructor exposure and Unicode case conversion. Package-scoped construction and a canonical ASCII UUID pattern resolved these findings. The integration and contract builds passed with the original security thresholds.
+
+**Tentative RCA, local Compose verification.** Registration returned UNASSIGNED and the task reached RUNNING. The Avro probe exited without a record. Docker reported OOMKilled and exit 137 for Schema Registry immediately after a second JVM started inside its 320 MiB limit. Registry logs showed successful product schema registration, the worker was RUNNING and the slot was active. Confidence is high that the probe exhausted the shared limit. Restore only the stopped registry, run the probe in a separate bounded container, and check the original SKU before changing any connector or slot.
+
+**Tentative RCA, re-registration.** The original synthetic insert reached Kafka and the Bronze products table, and pause and resume passed. After successful admin deletion and registration with the same names, Connect reported a RUNNING connector but a FAILED task. Its source-offset endpoint returned one retained offset. Debezium reported that the requested WAL position was no longer available, and the old slot was gone. Confidence is high that retained source offsets prevented a fresh snapshot. The owner approved a scoped reset on intentional deregistration. `api.md`, `architecture.md`, `ConnectClient.java` and `SourceLifecycle.java` specify and implement the ownership, stop and offset checks. `ControlPlaneContractIT.java` tests that a mismatched slot blocks stop and remaining offsets block deletion and slot release.
+
+**Post-fix verification (2026-12-12).** The bounded Avro reader decoded the original product. A separate Iceberg reader using the read-only account found its matching create event after the Bronze commit. The reader needed the test-only Hadoop MapReduce jar for Parquet reads. The updated API successfully deleted and re-registered twice, including with an active slot. Both the task and connector returned to RUNNING, and a new product was independently read back from Bronze. The active slot was present again. The full Maven integration build and merged gate passed with 507/554 API lines and 194/233 branches covered. The API image scan reported zero fixable high or critical findings. Dependency policy, repository guards and 110 Bats tests passed.
+
+[PR #12](https://github.com/utkarshmankad/cdc-lab/pull/12) records the M08 completion checklist in `plan.md` and the PR reference in `architecture.md` and `CHANGELOG.md`. OpenAPI parity passed for all 22 error codes.
