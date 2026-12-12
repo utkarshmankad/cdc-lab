@@ -417,6 +417,14 @@ jobs:
       - name: Resolve the full Maven model and dependencies before scanning
         if: ${{ hashFiles('pom.xml') != '' }}
         run: ./mvnw -B -ntp test-compile
+      - name: Resolve the infra image POMs before scanning
+        # Runtime classpaths of project-built images (M04: infra/iceberg-rest/pom.xml) are not in the
+        # reactor; resolving them (strict checksums) lets trivy scan them from the local cache.
+        if: ${{ hashFiles('infra/*/pom.xml') != '' }}
+        run: |
+          for pom in infra/*/pom.xml; do
+            ./mvnw -B -ntp -C -f "$pom" dependency:resolve
+          done
       - name: Maven dependency tree (vulnerabilities with a fix, GPL/AGPL licenses)
         if: ${{ hashFiles('pom.xml') != '' }}
         run: |
