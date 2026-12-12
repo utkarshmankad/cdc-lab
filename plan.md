@@ -185,20 +185,27 @@ M04 and M07 depend only on M03, so they may proceed in parallel. M10 needs both 
 ## Stage 3 — Lakehouse sink
 
 ### M04 — MinIO, Iceberg REST catalog and lakehouse tables
-- **Status:** PENDING
+- **Status:** IN_PROGRESS
 - **Depends on:** M03
 - **Branch:** `feat/m04-iceberg-lakehouse`
 - **Sub-milestones:**
-  - [ ] M04.1 — `minio` (pinned by digest) with bucket bootstrap. `postgres-control-plane` (PostgreSQL 16), with a separate database for the Iceberg JDBC catalog using role `iceberg_rest_catalog`.
-  - [ ] M04.2 — `iceberg-rest` catalog backed by that JDBC catalog and MinIO S3 FileIO.
-  - [ ] M04.3 — `modules/cdc-sink` (module only). `LakehouseBootstrap` idempotently creates:
+  - [x] M04.1 — `minio` (pinned by digest) with bucket bootstrap. `postgres-control-plane` (PostgreSQL 16), with a separate database for the Iceberg JDBC catalog using role `iceberg_rest_catalog`.
+  - [x] M04.2 — `iceberg-rest` catalog backed by that JDBC catalog and MinIO S3 FileIO.
+  - [x] M04.3 — `modules/cdc-sink` (module only). `LakehouseBootstrap` idempotently creates:
     - the `retail_bronze.*` and `retail_silver.*` Iceberg v2 tables, including `cdc_heartbeat`, per [database.md §3](database.md);
     - partition specs;
     - field IDs.
-  - [ ] M04.4 — Unit tests for the schema and partition definitions. A Testcontainers `LakehouseBootstrapIT` (MinIO + iceberg-rest) checks the bootstrap is idempotent when run twice.
-- **Switches on CI:** none new.
+  - [x] M04.4 — Unit tests for the schema and partition definitions. A Testcontainers `LakehouseBootstrapIT` (MinIO + iceberg-rest) checks the bootstrap is idempotent when run twice.
+- **Verified baseline:** Iceberg 1.12.0 (REST server image and sink), `postgres:16-alpine` 16.16, and Chainguard `minio` and `minio-client`, all pinned by digest. The configured total is 5,248 MiB. Owner decisions (2026-12-12): the catalog Postgres role is `iceberg_catalog_user`, as security.md §4 says, and this section's `iceberg_rest_catalog` wording was a typo; Chainguard MinIO replaces the archived upstream images; the REST image is our own Iceberg 1.12.0 build; one time-boxed trivy suppression for the Guava that Iceberg bundles; two scoped license exceptions ([docs/m04-iceberg-lakehouse.md](docs/m04-iceberg-lakehouse.md)).
+- **Verification:**
+  - **Compose:** from empty volumes, all 15 services are up in about 30 s and `stack-health.sh` passes. The bootstrap creates 10 tables, then verifies all 10 on a second run. DuckDB 2.0.1 `iceberg_scan`, run as `iceberg_readonly`, reads all 10 empty tables.
+  - **Tests:** `LakehouseBootstrapIT` (Testcontainers) and 25 unit tests pass. `cdc-sink` coverage is 97% lines and 93% branches. SpotBugs finds 0.
+  - **Images:** both are non-root, and trivy reports 0 findings with the approved suppression.
+  - **CI scripts:** 106/106 Bats tests pass. The Phase 11 scan and license policy pass locally.
+  - **Not yet done:** remote Phase 16 must pass before owner review.
+- **Switches on CI:** none new. Phase 11 also resolves `infra/*/pom.xml` before scanning.
 - **Done when:**
-  - [ ] The bootstrap creates every table on the Compose stack, and a DuckDB `iceberg_scan` reads the empty tables.
+  - [x] The bootstrap creates every table on the Compose stack, and a DuckDB `iceberg_scan` reads the empty tables.
 
 ### M05 — `cdc-sink` Bronze path, DLQ and offset discipline
 - **Status:** PENDING
