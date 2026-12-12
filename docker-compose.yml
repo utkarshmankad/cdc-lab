@@ -7,7 +7,7 @@
 # (Kafka to Iceberg Bronze). M07 adds control-plane-api and oauth2-server. M10 adds prometheus,
 # alertmanager, grafana, postgres-exporter and kafka-exporter, which completes the 22 core
 # containers. The memory budget and HA topology are checked in CI by scripts/ci/compose-budget.sh
-# (Phase 3) against every profile.
+# (Phase 3) against every profile. The profile "ui" adds kafka-ui on demand.
 #
 # Rules kept here:
 #   * Every image is pinned by digest (Confluent Platform 7.9.11, the newest 7.x patch;
@@ -21,8 +21,8 @@
 #     images take heap flags in *_HEAP_OPTS and the remaining flags in *_JVM_PERFORMANCE_OPTS.
 #   * Kafka safety: RF 3, min.insync.replicas 2, unclean leader election off; offsets and
 #     transaction-state topics RF 3 / ISR 2 (specs.md section 3.2).
-#   * Only the API, the test issuer, Grafana, Prometheus and Alertmanager publish ports, all on
-#     loopback. Prometheus and Alertmanager have no login. Operators and scripts reach the other
+#   * Only the API, the test issuer, Grafana, Prometheus, Alertmanager and kafka-ui publish ports,
+#     all on loopback. Prometheus and Alertmanager have no login. Operators and scripts reach the other
 #     services on the cdc-net network (see scripts/ci/stack-health.sh).
 #   * Every long-running service has a healthcheck, so `docker compose up -d --wait` is
 #     deterministic. The one-shot minio-bootstrap is gated by service_completed_successfully.
@@ -677,6 +677,49 @@ services:
       - grafana-data:/var/lib/grafana
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "--max-time", "5", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 8s
+      retries: 12
+      start_period: 60s
+      start_interval: 3s
+
+  # On demand: docker compose --profile ui up -d kafka-ui
+  # Topics, messages (Avro decoded), consumer lag, schemas and connectors in the browser. Read-only:
+  # every change goes through the control-plane API, which authorizes and audits it.
+  kafka-ui:
+    image: kafbat/kafka-ui:v1.5.1@sha256:c0585fdfed6a9b8adedc3b0965113d4a84f292d61e58a2c7dcc603394defb7d1
+    container_name: kafka-ui
+    hostname: kafka-ui
+    profiles: [ui]
+    mem_limit: 512m
+    networks: [cdc-net]
+    ports: ["127.0.0.1:8082:8080"]
+    restart: unless-stopped
+    depends_on:
+      kafka-1: {condition: service_healthy}
+      kafka-2: {condition: service_healthy}
+      kafka-3: {condition: service_healthy}
+      schema-registry: {condition: service_healthy}
+    environment:
+      # Parallel message searches were OOM-killed at 384 MiB with unbounded direct buffers.
+      JAVA_OPTS: "-Xms96m -Xmx192m -XX:MaxMetaspaceSize=128m -XX:MaxDirectMemorySize=64m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC"
+      AUTH_TYPE: "LOGIN_FORM"
+      SPRING_SECURITY_USER_NAME: "admin"
+      SPRING_SECURITY_USER_PASSWORD: "${KAFKA_UI_PASSWORD:?set KAFKA_UI_PASSWORD in .env (cp .env.example .env)}"
+      DYNAMIC_CONFIG_ENABLED: "false"
+      # No call to GitHub for release news.
+      GITHUB_RELEASE_INFO_ENABLED: "false"
+      KAFKA_CLUSTERS_0_NAME: "cdc-lab"
+      KAFKA_CLUSTERS_0_READONLY: "true"
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: "kafka-1:9092,kafka-2:9092,kafka-3:9092"
+      KAFKA_CLUSTERS_0_SCHEMAREGISTRY: "http://schema-registry:8081"
+      # Decode Avro by default; topics without a schema fall back to text.
+      KAFKA_CLUSTERS_0_DEFAULTKEYSERDE: "SchemaRegistry"
+      KAFKA_CLUSTERS_0_DEFAULTVALUESERDE: "SchemaRegistry"
+      KAFKA_CLUSTERS_0_KAFKACONNECT_0_NAME: "cdc-connect-cluster"
+      KAFKA_CLUSTERS_0_KAFKACONNECT_0_ADDRESS: "http://connect-1:8083,http://connect-2:8083,http://connect-3:8083"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "-T", "5", "http://127.0.0.1:8080/actuator/health"]
       interval: 10s
       timeout: 8s
       retries: 12

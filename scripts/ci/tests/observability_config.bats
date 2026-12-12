@@ -156,3 +156,17 @@ missing = {m for m in used if not any(m == n or (n.endswith("*") and m.startswit
 assert not missing, sorted(missing)
 ' "$REPO_ROOT/design.md" "$PROMETHEUS/cdc.rules.yml"
 }
+
+@test "kafka-ui starts on demand, is read-only, and requires a login" {
+  check '
+ui = services["kafka-ui"]
+env = ui["environment"]
+assert ui["profiles"] == ["ui"] and ui["mem_limit"] == "512m"
+assert re.search(r":v[\d.]+@sha256:[0-9a-f]{64}$", ui["image"])
+assert ui["ports"] == ["127.0.0.1:8082:8080"]
+assert env["KAFKA_CLUSTERS_0_READONLY"] == "true" and env["DYNAMIC_CONFIG_ENABLED"] == "false"
+assert env["AUTH_TYPE"] == "LOGIN_FORM"
+assert env["SPRING_SECURITY_USER_PASSWORD"].startswith("${KAFKA_UI_PASSWORD:?")
+assert sys.argv[1] in env["JAVA_OPTS"]
+' "-XX:MaxDirectMemorySize=64m"
+}

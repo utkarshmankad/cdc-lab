@@ -51,7 +51,7 @@ flowchart LR
 
 | Document | Purpose |
 |---|---|
-| [specs.md](specs.md) | Core functional/non-functional specifications, 22-container 7,296 MiB memory budget, and 16-phase CI requirement |
+| [specs.md](specs.md) | Core functional/non-functional specifications, 22-container memory budget (7,808 MiB with the on-demand services), and 16-phase CI requirement |
 | [architecture.md](architecture.md) | System planes, Maven module layout, Iceberg LSN-guard write path, and JVM memory tuning |
 | [database.md](database.md) | PostgreSQL 16 retail ERD, Apache Iceberg Bronze/Silver schemas, and Control-Plane Flyway ERD |
 | [api.md](api.md) | REST API contracts, `Idempotency-Key`, cursor pagination, and uniform `{errorCode, message, logs, logsDump}` errors |
@@ -73,7 +73,7 @@ flowchart LR
 - **GitHub CLI (`gh`)** / `jq` / `curl`
 
 ### Step 1: Start Colima with Headroom
-Allocate enough VM RAM for the Docker daemon plus the **7,296 MiB** container budget (≤ 8,192 MiB container ceiling):
+Allocate enough VM RAM for the Docker daemon plus the **7,808 MiB** container budget (≤ 8,192 MiB container ceiling):
 ```bash
 colima start --cpu 6 --memory 12 --disk 60
 ```
@@ -110,6 +110,7 @@ curl -X POST http://localhost:8080/api/v1/sources \
 
 ### Step 5: Verify Data Flow & Open Dashboards
 - **Grafana:** `http://localhost:3000` (3 provisioned dashboards: `CDC Pipeline Overview & SLOs`, `HA Streaming Cluster & Kafka Connect`, `Control Plane, Iceberg & Resource Budget`)
+- **Kafka UI** (on demand: `docker compose --profile ui up -d kafka-ui`)**:** `http://localhost:8082` (read-only topics, decoded messages, consumer lag, schemas and connectors)
 - **Prometheus:** `http://localhost:9090`
 - **Alertmanager:** `http://localhost:9093`
 - **MinIO Console:** `http://localhost:9001`

@@ -404,8 +404,8 @@ Add the observability stack: metrics from every service, the three mandatory ale
 
 | File | Change and reason |
 |---|---|
-| `.env.example` | Add the secret of the metrics-only MinIO account and the Grafana password. |
-| `docker-compose.yml` | Add `prometheus`, `alertmanager`, `grafana`, `postgres-exporter` and `kafka-exporter` with the limits of architecture.md §7, the JMX exporter agent on the ten Confluent JVMs, the webhook secret, and the volume that hands Prometheus its MinIO token. |
+| `.env.example` | Add the secret of the metrics-only MinIO account and the Grafana and Kafka UI passwords. |
+| `docker-compose.yml` | Add `prometheus`, `alertmanager`, `grafana`, `postgres-exporter` and `kafka-exporter` with the limits of architecture.md §7, the JMX exporter agent on the ten Confluent JVMs, the webhook secret, the volume that hands Prometheus its MinIO token, and the on-demand, read-only `kafka-ui` (profile `ui`). |
 | `infra/alertmanager/alertmanager.yml` | New. One route to the control-plane webhook, authenticated with the mounted `WebhookSecret`. |
 | `infra/grafana/dashboards/cdc-control-plane-iceberg.json` | New. Dashboard 3 of design.md. |
 | `infra/grafana/dashboards/cdc-pipeline-overview.json` | New. Dashboard 1 of design.md, also the Grafana home page. |
@@ -437,9 +437,12 @@ Add the observability stack: metrics from every service, the three mandatory ale
 | `modules/control-plane-api/src/main/resources/application.properties` | Publish the latency histogram, and give the scheduled jobs three threads so that they do not delay each other. |
 | `modules/control-plane-api/src/test/java/com/cdclab/controlplane/ConnectStatusPollerTest.java` | New. How connector and task states combine. |
 | `modules/control-plane-api/src/test/java/com/cdclab/controlplane/ControlPlaneContractIT.java` | Cover the new metrics, the Prometheus endpoint and the zero end time. |
+| `scripts/ci/lib/compose_budget.py` | Require the JVM bounds for `kafka-ui` too. |
 | `scripts/ci/tests/lakehouse_config.bats` | Allow exactly one MinIO admin action, `admin:Prometheus`. Any other still fails. |
 | `scripts/ci/tests/observability_config.bats` | New. Run the alert tests and check the observability configuration. |
-| `architecture.md` | Record the versions, the JMX exporter on ZooKeeper, and the M10 change-log entry. |
+| `README.md` | Document the Kafka UI and the new memory total. |
+| `specs.md` | Add the on-demand `kafka-ui` to the memory budget and Decision D1. |
+| `architecture.md` | Record the versions, the Kafka UI, the JMX exporter on ZooKeeper, and the M10 change-log entry. |
 | `design.md` | Align panels, queries, alert expressions and metric owners with what the services export. |
 | `security.md` | Document the metrics account and the observability interfaces. |
 | `docs/m10-observability.md` | New. How it works, acceptance evidence, Tentative RCAs and known limits. |
@@ -449,7 +452,8 @@ Add the observability stack: metrics from every service, the three mandatory ale
 **Verification:**
 - **Maven (JDK 21):** Spotless, Checkstyle, `verify -Pintegration`, `-Pcontracts` and the coverage gate pass: 204 unit and 16 integration tests. SpotBugs/FindSecBugs at Low finds 0. OpenAPI parity matches all 23 error codes.
 - **Compose:** from empty volumes all 22 core containers are healthy and all 19 targets are up. One outage fired and resolved all three alerts, and the API stored each once per state.
-- **CI scripts and guards:** 121/121 Bats tests, shellcheck, actionlint, promtool, amtool, the PII, forbidden-file and workflow guards, gitleaks and the compose budget (7,296 MiB) pass.
+- **CI scripts and guards:** 122/122 Bats tests, shellcheck, actionlint, promtool, amtool, the PII, forbidden-file and workflow guards, gitleaks and the compose budget (7,808 MiB) pass.
+- **Kafka UI:** login, Avro decoding and read-only mode checked live; stable at about 420 of 512 MiB under parallel searches.
 - **Images:** Trivy reports 0 fixable HIGH/CRITICAL findings for the two rebuilt project images. Third-party images are listed in [docs/m10-observability.md](docs/m10-observability.md).
 
 **PR:** [PR #15](https://github.com/utkarshmankad/cdc-lab/pull/15).

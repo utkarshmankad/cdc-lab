@@ -351,9 +351,10 @@ M04 and M07 depend only on M03, so they may proceed in parallel. M10 needs both 
   - [x] M10.3 — Alertmanager routes to the API webhook with `http_config.authorization` (`WebhookSecret`, read from `.env`).
   - [x] M10.4 — Grafana: provisioned datasource plus the 3 dashboards from [design.md](design.md), with unique UIDs.
   - [x] M10.5 — Compose memory budget check: the 22 core containers total 7,168 MiB, plus 128 MiB for the one-shot `minio-bootstrap`, and 128 MiB for the `load` profile once M12 lands.
+  - [x] M10.6 — Read-only Kafka UI on demand behind the Compose profile `ui` (+512 MiB), requested by the owner during this milestone.
 - **PR:** [PR #15](https://github.com/utkarshmankad/cdc-lab/pull/15).
 - **Verification:**
-  - **Tests:** 204 unit and 16 integration tests, the contract suite and 121 Bats tests pass, including the `promtool` rule tests. Every module is above 80% line and branch coverage. SpotBugs finds 0.
+  - **Tests:** 204 unit and 16 integration tests, the contract suite and 122 Bats tests pass, including the `promtool` rule tests. Every module is above 80% line and branch coverage. SpotBugs finds 0.
   - **Live:** from empty volumes 22 containers are healthy and all 19 targets are `UP`. One outage fired and resolved all three alerts, and the API stored each once per state.
   - **Spec alignment:** ZooKeeper uses the JMX exporter, because the Confluent image lacks ZooKeeper's Prometheus provider.
   - **Record:** [docs/m10-observability.md](docs/m10-observability.md). Remote Phase 16 must pass before owner review.

@@ -28,7 +28,7 @@ import sys
 CEILING_MIB = 8192
 CONNECT_IMAGE_MARKER = "infra/kafka-connect/Dockerfile"
 JAVA_SERVICE_RE = re.compile(
-    r"^(zookeeper-\d+|kafka-\d+|connect-\d+|schema-registry|cdc-sink|control-plane-api|iceberg-rest|oauth2-server|traffic-generator)$"
+    r"^(zookeeper-\d+|kafka-\d+|connect-\d+|schema-registry|cdc-sink|control-plane-api|iceberg-rest|oauth2-server|traffic-generator|kafka-ui)$"
 )
 JVM_ENV_RE = re.compile(r"(OPTS|OPTIONS)$")
 REQUIRED_FLAGS = {

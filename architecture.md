@@ -1,7 +1,7 @@
 # System Architecture: `cdc-lab`
 
 ## 1. Architectural Overview
-`cdc-lab` is organized into five cohesive planes running inside a single Docker Compose bridge network (`cdc-net`) on a 24 GB macOS host (Colima VM) within a **7,296 MiB** container memory ceiling (≤ 8,192 MiB budget).
+`cdc-lab` is organized into five cohesive planes running inside a single Docker Compose bridge network (`cdc-net`) on a 24 GB macOS host (Colima VM) within a **7,808 MiB** container memory ceiling (≤ 8,192 MiB budget).
 
 ```mermaid
 flowchart LR
@@ -41,6 +41,7 @@ flowchart LR
         PROM --> ALERT["alertmanager"]
         ALERT -->|"Webhook"| API
         PROM --> GRAF["grafana\n(3 Provisioned Dashboards)"]
+        KUI["kafka-ui\n(read-only, profile ui)"] -->|"Browse"| KAF & SR & KC
     end
 ```
 
@@ -68,7 +69,7 @@ flowchart LR
 ```text
 cdc-lab/
 ├── pom.xml                          # Parent POM: Java 21, shared plugins (Spotless, SpotBugs, JaCoCo)
-├── docker-compose.yml               # 22 core containers + traffic-generator (profile `load`); <= 8,192 MiB total mem_limit
+├── docker-compose.yml               # 22 core containers + traffic-generator (profile `load`) + kafka-ui (profile `ui`); <= 8,192 MiB total mem_limit
 ├── .env.example                     # Safe template environment variables
 ├── modules/
 │   ├── common-observability/        # ErrorResponse, CorrelationId, LogSanitizer, ring-buffer MDC appender
@@ -182,7 +183,7 @@ Every HTTP request passes through an ordered Spring Boot filter/interceptor chai
 
 ## 7. Memory & JVM Sizing Architecture (≤ 8,192 MiB)
 
-To stay comfortably inside the **7,296 MiB** configured sum on a 24 GB Mac (Colima), **every** JVM container declares all four mandatory flags — `-Xms`, `-Xmx`, `-XX:MaxMetaspaceSize`, `-XX:+ExitOnOutOfMemoryError` — plus `-XX:+UseG1GC`, exactly as listed below (enforced by Phase 3 `compose-budget.sh`). Confluent images take heap flags via `*_HEAP_OPTS` and the remaining flags via `*_JVM_PERFORMANCE_OPTS` (`KAFKA_*` for ZooKeeper, Kafka, and Connect; `SCHEMA_REGISTRY_*` for Schema Registry); all other Java images use `JAVA_OPTS` (or the image's documented equivalent).
+To stay comfortably inside the **7,808 MiB** configured sum on a 24 GB Mac (Colima), **every** JVM container declares all four mandatory flags — `-Xms`, `-Xmx`, `-XX:MaxMetaspaceSize`, `-XX:+ExitOnOutOfMemoryError` — plus `-XX:+UseG1GC`, exactly as listed below (enforced by Phase 3 `compose-budget.sh`). Confluent images take heap flags via `*_HEAP_OPTS` and the remaining flags via `*_JVM_PERFORMANCE_OPTS` (`KAFKA_*` for ZooKeeper, Kafka, and Connect; `SCHEMA_REGISTRY_*` for Schema Registry); all other Java images use `JAVA_OPTS` (or the image's documented equivalent).
 
 The Prometheus JMX exporter runs as an in-process `-javaagent` (no extra container) on the JVMs that lack a native Prometheus endpoint (`zookeeper-1..3`, `kafka-1..3`, `connect-1..3`, `schema-registry`). The jar ships in the Confluent images; the rules are in `infra/jmx-exporter/`. Its footprint is inside each container's `mem_limit` and covered by the heap/metaspace values below. ZooKeeper's own `PrometheusMetricsProvider` is not used, because the Confluent image does not contain it (M10).
 
@@ -204,7 +205,8 @@ The Prometheus JMX exporter runs as an in-process `-javaagent` (no extra contain
 | `grafana` | 256 MiB | Provisioned dashboards, SQLite state |
 | `postgres-exporter`, `kafka-exporter` (each) | 96 MiB | Native Go binaries |
 | `traffic-generator` (profile `load`) | 128 MiB | `-Xms48m -Xmx80m -XX:MaxMetaspaceSize=32m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC` |
-| **Total Ceiling (22 core + `traffic-generator` on-demand)** | **7,296 MiB** (7,168 MiB core) | **896 MiB headroom under 8,192 MiB limit** with the `load` profile active |
+| `kafka-ui` (profile `ui`) | 512 MiB | `-Xms96m -Xmx192m -XX:MaxMetaspaceSize=128m -XX:MaxDirectMemorySize=64m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC` |
+| **Total Ceiling (22 core + `traffic-generator` and `kafka-ui` on-demand)** | **7,808 MiB** (7,168 MiB core) | **384 MiB headroom under 8,192 MiB limit** with the `load` and `ui` profiles active |
 
 ---
 
@@ -371,7 +373,11 @@ Both M08 decisions and their verification are included in [PR #12](https://githu
 - **Alert identity:** every term of a rule is aggregated to the same labels. One incident therefore stays one alert when, for example, the API restarts during an outage and the rule changes from "status below 1" to "status absent".
 - **Secrets:** the webhook secret reaches Alertmanager as a Compose secret taken from `.env`. MinIO's metrics need a bearer token, so `minio-bootstrap` creates the account `prometheus_metrics`, which can read metrics and nothing else, and leaves its token in a volume that Prometheus mounts read-only.
 - **Exposure:** Grafana (with login), Prometheus and Alertmanager (without) publish their ports on loopback only, as README Step 5 describes. The exporters publish none.
-- **Memory:** limits are those of §7. The configured total is 7,296 MiB across 23 services: 7,168 MiB for the 22 core containers and 128 MiB for the one-shot `minio-bootstrap`. With `traffic-generator` (M12) it will be 7,424 MiB, below the 8,192 MiB ceiling.
+- **Memory:** limits are those of §7. The configured total is 7,296 MiB across 23 services: 7,168 MiB for the 22 core containers and 128 MiB for the one-shot `minio-bootstrap`. The on-demand `kafka-ui` brings it to 7,808 MiB, and `traffic-generator` (M12) will bring it to 7,936 MiB, below the 8,192 MiB ceiling. That leaves 256 MiB for anything a later milestone adds.
+- **Kafka UI (owner request):** Kafbat UI 1.5.1, the maintained successor of `provectus/kafka-ui`, runs behind the profile `ui`, so the 22 core containers and the CI stack do not change.
+  - **Compared with Kafdrop:** it also shows and decodes Schema Registry subjects and Kafka Connect, and offers a login and a read-only mode without a paid licence.
+  - **Read-only:** pausing a connector or deleting a topic in the UI would bypass the API's authorization, idempotency and audit trail.
+  - **Memory:** at 384 MiB, parallel message searches were OOM-killed. With 512 MiB and direct buffers capped at 64 MiB it levels off near 420 MiB.
 - **Fix in the alert history:** Alertmanager sends the zero time `0001-01-01` as the end of a firing alert. The API now stores no end time for it.
 - **Impact:** all 19 scrape targets are up; pausing the connector fires and resolves `CdcConnectorDown`. Evidence: [M10 record](docs/m10-observability.md).
 

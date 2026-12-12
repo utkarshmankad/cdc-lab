@@ -112,7 +112,7 @@ The repository includes a configurable retail traffic generator and reproducible
 ## 5. Non-Functional Requirements
 
 ### 5.1 Local Resource & Memory Budget (≤ 8 GiB / 8,192 MiB)
-All services run in Docker Compose on macOS (24 GB host, Colima VM) with hard container memory limits (`mem_limit`) and tuned JVM heaps totaling **7,296 MiB (~7.13 GiB)**—keeping **896 MiB** of headroom below the 8,192 MiB ceiling:
+All services run in Docker Compose on macOS (24 GB host, Colima VM) with hard container memory limits (`mem_limit`) and tuned JVM heaps totaling **7,808 MiB (~7.63 GiB)** with both on-demand services—keeping **384 MiB** of headroom below the 8,192 MiB ceiling:
 
 | Service | Replicas | Container Limit (`mem_limit`) | Total (`MiB`) |
 |---|---:|---:|---:|
@@ -132,11 +132,12 @@ All services run in Docker Compose on macOS (24 GB host, Colima VM) with hard co
 | `grafana` | 1 | 256 MiB | 256 |
 | `postgres-exporter` & `kafka-exporter` | 2 | 96 MiB | 192 |
 | `traffic-generator` (Compose profile `load`, on-demand) | 1 | 128 MiB | 128 |
-| **Total Ceiling** | **22 core + 1 on-demand** | — | **7,296 MiB (~7.13 GiB)**; 7,168 MiB core |
+| `kafka-ui` (Compose profile `ui`, on-demand) | 1 | 512 MiB | 512 |
+| **Total Ceiling** | **22 core + 2 on-demand** | — | **7,808 MiB (~7.63 GiB)**; 7,168 MiB core |
 
 *Ad-hoc lakehouse SQL verification uses embedded/CLI DuckDB without adding a persistent query-engine container.*
 
-> **Decision D1 — container count:** `docker compose up -d` starts the **22 core containers** (7,168 MiB of `mem_limit`). `traffic-generator` is on-demand behind the Compose profile `load` (`docker compose --profile load up -d traffic-generator`, +128 MiB), used by the performance test and failure experiments. The 7,296 MiB total is the worst case with the profile active, and Phase 3 `compose-budget.sh` sums every service in every profile against the 8,192 MiB ceiling.
+> **Decision D1 — container count:** `docker compose up -d` starts the **22 core containers** (7,168 MiB of `mem_limit`). `traffic-generator` is on-demand behind the Compose profile `load` (`docker compose --profile load up -d traffic-generator`, +128 MiB), used by the performance test and failure experiments. `kafka-ui` is on-demand behind the profile `ui` (`docker compose --profile ui up -d kafka-ui`, +512 MiB; owner request, 2026-12-12, M10). The 7,808 MiB total is the worst case with both profiles active; the one-shot `minio-bootstrap` adds 128 MiB while it runs, and Phase 3 `compose-budget.sh` sums every service in every profile against the 8,192 MiB ceiling.
 
 ### 5.2 Security & Public Repository Hygiene
 - No credentials, private keys, tokens, or PII committed to Git (`.env.example` only; local secrets gitignored).

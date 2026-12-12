@@ -51,6 +51,7 @@ Access to the Control-Plane API is partitioned across three distinct OAuth2 clie
 
 ### Observability Interfaces
 - Grafana (`127.0.0.1:3000`) requires the `admin` login from `.env`; sign-up and anonymous access are off.
+- Kafka UI (`127.0.0.1:8082`, profile `ui`) requires the `admin` login from `.env` and runs read-only: it cannot produce, delete, or change topics, offsets, schemas or connectors. Its login shows every topic payload, so the synthetic-data rule of §6.1 applies.
 - Prometheus (`127.0.0.1:9090`) and Alertmanager (`127.0.0.1:9093`) have no authentication. They are published on loopback only. The Production Hardening Baseline puts them behind TLS and authentication.
 
 ---

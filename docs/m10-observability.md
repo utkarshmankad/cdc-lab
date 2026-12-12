@@ -9,9 +9,10 @@ M10 makes the pipeline observable. Prometheus scrapes every service, three rules
 | Grafana | `http://127.0.0.1:3000` | `admin`, password `GRAFANA_ADMIN_PASSWORD` from `.env` |
 | Prometheus | `http://127.0.0.1:9090` | none, loopback only |
 | Alertmanager | `http://127.0.0.1:9093` | none, loopback only |
+| Kafka UI | `http://127.0.0.1:8082`, after `docker compose --profile ui up -d kafka-ui` | `admin`, password `KAFKA_UI_PASSWORD` from `.env` |
 | Alert history | `GET /api/v1/alerts` | JWT with `cdc:read` |
 
-An existing `.env` needs two new variables: `CDC_MINIO_METRICS_SECRET` and `GRAFANA_ADMIN_PASSWORD` (see `.env.example`).
+An existing `.env` needs three new variables: `CDC_MINIO_METRICS_SECRET`, `GRAFANA_ADMIN_PASSWORD` and `KAFKA_UI_PASSWORD` (see `.env.example`).
 
 ## How the parts fit
 
@@ -23,6 +24,10 @@ An existing `.env` needs two new variables: `CDC_MINIO_METRICS_SECRET` and `GRAF
 2. **Connector state.** [`ConnectStatusPoller`](../modules/control-plane-api/src/main/java/com/cdclab/controlplane/ConnectStatusPoller.java) asks Kafka Connect every 15 s about each registered connector and tries the workers in turn. A connector counts as running only if all of its tasks do.
 3. **Alerts.** [`cdc.rules.yml`](../infra/prometheus/cdc.rules.yml) holds the three rules. [`cdc.test.yml`](../infra/prometheus/tests/cdc.test.yml) tests them with `promtool test rules` in Phase 4.
 4. **History.** Alertmanager posts to the API's internal listener with the `WebhookSecret` header. Repeated notifications of the same alert are stored once.
+
+### Kafka UI
+
+[Kafbat UI](https://github.com/kafbat/kafka-ui) 1.5.1 shows topics, Avro-decoded messages, consumer groups with their lag, schemas and connectors. It starts on demand and needs 512 MiB. It is read-only: use the control-plane API to pause, resume or register a source. Prometheus does not scrape it, because an on-demand target would be down most of the time.
 
 On a fresh stack `CdcConnectorDown` and `CdcFreshnessP95Breach` fire after a minute, until a source is registered and its first heartbeat reaches Silver. This is intended: nothing is being captured.
 
@@ -47,7 +52,8 @@ On a fresh stack `CdcConnectorDown` and `CdcFreshnessP95Breach` fire after a min
 - **Earlier runs.** A pause alone fired `CdcConnectorDown` about 70 s later, and it resolved within 20 s of the resume. After `docker kill connect-1` the poller kept reporting through the other workers: the task was seen on `connect-3` within 52 s, and no alert fired.
 - **Dashboards.** Every panel query was run through Grafana's datasource proxy and returned data. All three dashboards were checked in a browser. Without a login Grafana answers 401.
 - **Resources.** No container was restarted or OOM-killed. Kafka is the closest to its limit, at 460 of 512 MiB.
-- **Tests.** 204 unit and 16 integration tests and 121 Bats tests pass. SpotBugs finds 0. Merged coverage (lines / branches): `common-observability` 100% / 100%, `cdc-sink` 96% / 93%, `control-plane-api` 93% / 86%.
+- **Kafka UI.** All 3 brokers, 12 topics and the connector are listed, and messages of `cdc.public.orders` are decoded. Creating a topic and pausing the connector are refused with 405. Without a login every page redirects to the login form. Ten rounds of five parallel searches over the data topics peaked at 419 of 512 MiB, with no restart.
+- **Tests.** 204 unit and 16 integration tests and 122 Bats tests pass. SpotBugs finds 0. Merged coverage (lines / branches): `common-observability` 100% / 100%, `cdc-sink` 96% / 93%, `control-plane-api` 93% / 86%.
 - **Images.** Trivy finds no fixable HIGH or CRITICAL vulnerability in `control-plane-api` and `cdc-sink`.
 
 `CdcFreshnessP95Breach` evaluates the p95 over 5 minutes. After a long outage the drained backlog counts as late, so the alert can outlast the recovery by up to 5 minutes. The 1-minute p95 on the dashboard was back at 2 s long before.
@@ -64,8 +70,14 @@ On a fresh stack `CdcConnectorDown` and `CdcFreshnessP95Breach` fire after a min
 - **Root cause:** the tests run the real `bootstrap.sh`, which now requires the metrics secret and the token directory. The test fixture did not set them. **Confidence:** high.
 - **Remediation:** the fixture sets both, and a new test uses the token.
 
+### Tentative RCA 3: kafka-ui was OOM-killed during message searches
+
+- **Observed symptoms:** with a limit of 384 MiB the container restarted under three parallel searches; `OOMKilled=true`.
+- **Root cause:** the JVM allows direct buffers as large as the heap (192 MiB) on top of heap and metaspace. **Confidence:** medium. The kill is certain; the share of each memory area was not measured.
+- **Remediation:** direct buffers are capped at 64 MiB and the limit is 512 MiB. A heavier load then levelled off near 420 MiB.
+
 ## Known limits
 
 - **Resident memory.** Both PostgreSQL servers, `iceberg-rest` and `oauth2-server` export no process metrics. The memory panels leave them out; use `docker stats`.
-- **Image scans.** Phase 12 scans the project's own images only. A local Trivy 0.77.0 scan on 2026-12-12 found fixable HIGH findings in the third-party images Prometheus (2), Alertmanager (2), Grafana (10) and kafka-exporter (1). Each is the newest patch of its release line. Review the pins when upstream rebuilds them.
+- **Image scans.** Phase 12 scans the project's own images only. A local Trivy 0.77.0 scan on 2026-12-12 found fixable HIGH findings in the third-party images Prometheus (2), Alertmanager (2), Grafana (10), kafka-exporter (1) and Kafbat UI (11, plus 2 CRITICAL in its bundled Spring WebFlux: CVE-2026-47890 and CVE-2026-47892). Each is the newest patch of its release line. The UI runs on demand, on loopback, read-only and behind a login; do not expose it further before a fixed release is pinned. Review the pins when upstream rebuilds them.
 - **Bucket size.** MinIO's scanner refreshes the bucket size only every few minutes.
