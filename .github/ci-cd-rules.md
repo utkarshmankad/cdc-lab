@@ -183,6 +183,7 @@ The pipeline is implemented as **one** workflow, `.github/workflows/ci.yml`, con
 ### 5.4 Suppressions
 - SpotBugs exclusions: narrow `<Match>` on class + method + bug pattern, with a `<!-- security rationale: ... -->` comment.
 - Trivy / dependency-review ignores: entry in `.trivyignore.yaml` with CVE ID, rationale, and `expired_at` ≤ 90 days.
+- Owner-approved dual-license exceptions use `config/dependency-license-exceptions.json`: exact package names, resolved version, license ID, manifest paths, approval date, rationale, upstream evidence, and expiry ≤ 90 days. Phase 11 checks Trivy JSON with `dependency_policy.py`; it joins license findings to the same target's package inventory and fails closed on missing/ambiguous versions, expired exceptions, malformed input, or any other finding. This is necessary because Trivy YAML license ignores cannot constrain package versions. M01's sole exception selects Logback 1.6.6's alternative EPL-2.0 license; GPL/AGPL prohibitions and vulnerability enforcement remain unchanged.
 - CodeQL dismissals: only via the GitHub UI with a written justification; never by excluding queries in config.
 - gitleaks false positives: a `[[allowlists]]` entry in `.gitleaks.toml` with a `description` explaining why the match is not a secret, scoped by a regex on the match (never a whole-file or whole-path allowlist).
 - PII-guard false positives: the inline marker `pii-guard: allow` plus a reason on the same line; every use is printed in the Phase 3 log.
