@@ -27,7 +27,7 @@ flowchart LR
 3. **Bronze & LSN-Guarded Silver Sink:** `cdc-sink` (Java 21) consumes micro-batches with manual offset commits:
    - Unrecoverable/malformed records are routed to `cdc.dlq` with sanitized metadata, advancing offsets cleanly.
    - Valid records append to `retail_bronze.*` (permitting upstream at-least-once duplicates).
-   - `retail_silver.*` applies atomic Iceberg v2 `RowDelta` upserts/soft-deletes guarded strictly on `source_lsn`, guaranteeing replays leave Silver state unchanged and incremental snapshot reads (`op='r'`) **never overwrite** newer live streaming writes (`c`, `u`, `d`).
+   - `retail_silver.*` applies atomic Iceberg v2 `RowDelta` upserts/soft-deletes guarded on `source_lsn` and commit order, guaranteeing replays leave Silver state unchanged and incremental snapshot reads (`op='r'`) **never overwrite** newer live streaming writes (`c`, `u`, `d`).
    - Kafka offsets commit **only after** Iceberg commits succeed.
 4. **Control & Observability:** `control-plane-api` (backed by its own `postgres-control-plane` DB) exposes OAuth2-protected REST endpoints to register, pause, resume, and incrementally re-snapshot sources. Prometheus scrapes all planes, enforces 3 SLO alerts (`CdcConnectorDown`, `CdcFreshnessP95Breach > 5m`, `CdcWalRetentionHigh > 1 GiB`), notifies Alertmanager → Control-Plane webhook, and powers 3 Grafana dashboards.
 

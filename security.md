@@ -98,7 +98,7 @@ No application service connects as PostgreSQL `SUPERUSER` or MinIO root administ
 2. **Schema & Serialization Guardrail (`connect` ↔ `schema-registry`):** Every event conforms to a registered Avro schema; incompatible schema mutations are rejected according to the subject's compatibility mode (`BACKWARD`, `FORWARD`, `FULL`, `*_TRANSITIVE`).
 3. **Stream Integrity (`kafka-1..3`):** `acks=all`, `min.insync.replicas=2`, and `unclean.leader.election.enable=false` prevent silent event loss or split-brain truncation.
 4. **Sink & Lakehouse Integrity (`cdc-sink` → `retail_bronze` / `retail_silver`):**
-   - `retail_silver` enforces monotonic `source_lsn` guards and incremental-snapshot non-overwrite rules.
+   - `retail_silver` enforces the LSN guard and incremental-snapshot non-overwrite rules of [architecture.md §4.2](architecture.md).
    - `cdc.dlq` records sanitize sensitive headers and truncate oversized raw payloads (`≤ 64 KB`) before emission.
    - Optional field-level SHA-256 pseudonymization utility is provided in `cdc-sink` for fields tagged sensitive in future schemas.
 5. **API Error Output Guardrail (`control-plane-api`):** Every `4xx`/`5xx` `logs` entry and `logsDump` is scrubbed by `LogSanitizer` before serialization so stack traces or diagnostic dumps never leak credentials or bearer tokens.

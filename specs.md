@@ -52,7 +52,7 @@ Among Snowflake, Apache Iceberg, and Amazon Athena:
      - **Bronze Layer (`retail_bronze.*`):** Append-only raw CDC event tables (`before_json`, `after_json`, `source_op`, `source_lsn`, `source_ts_ms`, `is_snapshot`, Kafka coordinates, `ingest_ts`; full schema in [database.md §3.1](database.md)). Upstream at-least-once duplicate deliveries are permitted in Bronze.
      - **Silver Layer (`retail_silver.products`, `orders`, `order_items`, `price_changes`, plus the operational `retail_silver.cdc_heartbeat`, which drives heartbeat-staleness freshness):** Deduplicated columnar Iceberg v2 tables updated idempotently by Primary Key with **LSN guard** so replays and duplicates leave Silver state unchanged.
    - **Incremental Snapshot Precedence:**
-     - Silver deduplication/LSN guard ensures incremental snapshot reads (`op = 'r'`) NEVER overwrite newer live streaming writes (`c`, `u`, `d`) already committed at a higher `source_lsn` / newer event order.
+     - Silver deduplication/LSN guard ensures incremental snapshot reads (`op = 'r'`) NEVER overwrite newer live streaming writes (`c`, `u`, `d`) that come later in commit order, whatever their `source_lsn` (Decision D16, [architecture.md §4.2](architecture.md)).
    - **Delete Semantics:**
      - Mutable Silver tables (`products`, `orders`, `order_items`) record soft deletes (`is_deleted = true`, `deleted_at`, `source_lsn`) so the target preserves the delete LSN and prevents stale snapshot/replay resurrection.
      - `price_changes` maintains append-only/audit semantics (soft-delete guarded if a source delete occurs).

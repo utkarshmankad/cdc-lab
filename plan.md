@@ -235,24 +235,31 @@ M04 and M07 depend only on M03, so they may proceed in parallel. M10 needs both 
   - [x] A live Debezium stream lands in Bronze; an offset replay only appends duplicates to Bronze; coverage ≥ 80%.
 
 ### M06 — `cdc-sink` Silver path with LSN guard
-- **Status:** PENDING
+- **Status:** DONE (PR #13)
 - **Depends on:** M05
 - **Branch:** `feat/m06-sink-silver-lsn-guard`
 - **Sub-milestones:**
-  - [ ] M06.1 — `BatchCoalescer`: keeps the last event per primary key within a micro-batch, in order.
-  - [ ] M06.2 — `SilverLsnGuard` (D16, pure LSN rule):
-    - apply only when `incoming.source_lsn > existing.source_lsn`;
+  - [x] M06.1 — `BatchCoalescer`: keeps the last event per primary key within a micro-batch, in order.
+  - [x] M06.2 — `SilverLsnGuard` (D16, as amended by the owner in this milestone):
+    - apply only when `incoming.source_lsn > existing.source_lsn`; between a live event and a snapshot read, compare `source_commit_lsn`;
     - `op='r'` never overwrites live `c`/`u`/`d`;
     - soft delete sets `is_deleted`, `deleted_at` and `source_lsn`.
-  - [ ] M06.3 — Iceberg v2 merge-on-read upsert/delete writer for `products`, `orders`, `order_items`, `price_changes`. No cross-table foreign keys.
-  - [ ] M06.4 — `cdc_heartbeat` Silver plus `HeartbeatStalenessGauge`, updated only after the Silver commit. Upsert/skip/soft-delete counters and Iceberg commit-latency metrics.
-  - [ ] M06.5 — Unit tests: `SilverLsnGuardTest`, `BatchCoalescerTest`, `HeartbeatStalenessGaugeTest`. IT:
+  - [x] M06.3 — Iceberg v2 merge-on-read upsert/delete writer for `products`, `orders`, `order_items`, `price_changes`. No cross-table foreign keys.
+  - [x] M06.4 — `cdc_heartbeat` Silver plus `HeartbeatStalenessGauge`, updated only after the Silver commit. Upsert/skip/soft-delete counters and Iceberg commit-latency metrics.
+  - [x] M06.5 — Unit tests: `SilverLsnGuardTest`, `BatchCoalescerTest`, `HeartbeatStalenessGaugeTest`. IT:
     - duplicate replay leaves Silver unchanged;
     - a stale `op='r'` never overwrites a newer write;
     - `order_items` arriving before `orders` succeeds;
     - a DuckDB query checks exact row counts and values.
+- **PR:** [PR #13](https://github.com/utkarshmankad/cdc-lab/pull/13).
+- **Verification:**
+  - **Tests:** 156 unit tests, `SinkSilverIT`, `SinkBronzeIT` and `LakehouseBootstrapIT` pass. Unit tests alone cover 92% of lines and branches. SpotBugs finds 0.
+  - **Live:** after 90 s of load with three concurrent incremental snapshots, Silver equalled Postgres, checked with DuckDB 2.0.1. No DLQ record and no duplicate key. A full offset replay added no Silver snapshot.
+  - **Owner decision:** D16 is amended; live events and snapshot reads are ordered by commit LSN.
+  - **Record:** [docs/m06-sink-silver.md](docs/m06-sink-silver.md). Remote Phase 16 must pass before owner review.
+- **Switches on CI:** none new.
 - **Done when:**
-  - [ ] Source edits in Postgres are reflected in Silver with correct soft deletes; a replay is a no-op; coverage ≥ 80%.
+  - [x] Source edits in Postgres are reflected in Silver with correct soft deletes; a replay is a no-op; coverage ≥ 80%.
 
 ---
 

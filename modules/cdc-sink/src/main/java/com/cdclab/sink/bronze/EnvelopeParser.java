@@ -3,17 +3,28 @@ package com.cdclab.sink.bronze;
 import com.cdclab.sink.decode.AvroJson;
 import com.cdclab.sink.decode.ConfluentAvroDecoder;
 import com.cdclab.sink.decode.PoisonPillException;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.apache.avro.Schema;
 import org.apache.avro.generic.GenericRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 
 /**
- * Turns a Debezium Avro key/value pair into a {@link CdcEnvelope}. Anything that does not look like
+ * Turns a Debezium Avro key/value pair into a {@link ChangeEvent}. Anything that does not look like
  * a Debezium PostgreSQL change event is a poison pill.
  */
 public final class EnvelopeParser {
+
+  /**
+   * {@code source.sequence} is the JSON text {@code ["<commit>","<position>"]}: the end of the last
+   * transaction streamed before the event (null for the initial snapshot), and the event's LSN.
+   */
+  private static final Pattern SEQUENCE =
+      Pattern.compile("\\[(?:null|\"(\\d{1,18})\"),\"(\\d{1,18})\"]");
 
   private final ConfluentAvroDecoder decoder;
 
@@ -30,10 +41,10 @@ public final class EnvelopeParser {
    * Parses one non-tombstone record.
    *
    * @param record the raw Kafka record; its value must not be {@code null}
-   * @return the flattened envelope
+   * @return the event
    * @throws PoisonPillException if the record cannot be decoded or lacks required fields
    */
-  public CdcEnvelope parse(ConsumerRecord<byte[], byte[]> record) throws PoisonPillException {
+  public ChangeEvent parse(ConsumerRecord<byte[], byte[]> record) throws PoisonPillException {
     Objects.requireNonNull(record, "record");
     if (record.key() == null) {
       throw new PoisonPillException("record has no key");
@@ -49,7 +60,14 @@ public final class EnvelopeParser {
     if (source == null) {
       throw new PoisonPillException("envelope has no source block");
     }
+    Matcher sequence = SEQUENCE.matcher(Objects.requireNonNullElse(string(source, "sequence"), ""));
+    boolean positioned = sequence.matches();
     Long lsn = number(source, "lsn");
+    if (lsn == null && "r".equals(op) && positioned) {
+      // Debezium leaves lsn empty on incremental snapshot reads. The stream position of their
+      // chunk, which Decision D16 compares, is only in the sequence.
+      lsn = Long.valueOf(sequence.group(2));
+    }
     if (lsn == null) {
       throw new PoisonPillException("envelope source has no lsn");
     }
@@ -59,21 +77,36 @@ public final class EnvelopeParser {
     }
     String snapshotFlag = string(source, "snapshot");
     boolean snapshot = "r".equals(op) || (snapshotFlag != null && !"false".equals(snapshotFlag));
-    Object before = field(value, "before");
-    Object after = field(value, "after");
-    return new CdcEnvelope(
-        record.topic() + ":" + record.partition() + ":" + record.offset(),
-        recordKey(key),
-        op,
-        lsn,
-        number(source, "txId"),
-        tsMs,
-        snapshot,
-        record.topic(),
-        record.partition(),
-        record.offset(),
-        before == null ? null : AvroJson.toJson(before),
-        after == null ? null : AvroJson.toJson(after));
+    GenericRecord before = optionalRecord(value, "before");
+    GenericRecord after = optionalRecord(value, "after");
+    CdcEnvelope envelope =
+        new CdcEnvelope(
+            record.topic() + ":" + record.partition() + ":" + record.offset(),
+            recordKey(key),
+            op,
+            lsn,
+            number(source, "txId"),
+            tsMs,
+            snapshot,
+            record.topic(),
+            record.partition(),
+            record.offset(),
+            before == null ? null : AvroJson.toJson(before),
+            after == null ? null : AvroJson.toJson(after));
+    return new ChangeEvent(
+        envelope,
+        positioned && sequence.group(1) != null ? Long.parseLong(sequence.group(1)) : lsn,
+        fields(key),
+        fields("d".equals(op) ? before : after));
+  }
+
+  private static Map<String, Object> fields(GenericRecord record) {
+    if (record == null) {
+      return null;
+    }
+    Map<String, Object> values = new LinkedHashMap<>();
+    record.getSchema().getFields().forEach(f -> values.put(f.name(), record.get(f.pos())));
+    return values;
   }
 
   private static String recordKey(GenericRecord key) {

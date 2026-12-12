@@ -35,6 +35,7 @@ class SinkConfigTest {
     assertThat(config.flushInterval()).isEqualTo(Duration.ofSeconds(1));
     assertThat(config.dlqReplicationFactor()).isEqualTo(3);
     assertThat(config.dlqMinInsyncReplicas()).isEqualTo(2);
+    assertThat(config.silverIndexMaxKeys()).isEqualTo(100_000);
   }
 
   @Test
@@ -68,6 +69,7 @@ class SinkConfigTest {
     "CDC_SINK_DLQ_REPLICATION_FACTOR, 40000",
     "CDC_SINK_DLQ_MIN_INSYNC_REPLICAS, 0",
     "CDC_SINK_DLQ_MIN_INSYNC_REPLICAS, 4",
+    "CDC_SINK_SILVER_INDEX_MAX_KEYS, 0",
   })
   void rejectsInvalidValues(String name, String value) {
     Map<String, String> env = new HashMap<>(SECRET_ONLY);

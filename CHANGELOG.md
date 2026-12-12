@@ -313,3 +313,69 @@ The abbreviated Java filenames refer to the control-plane-api module's com.cdcla
 **Post-fix verification (2026-12-12).** The bounded Avro reader decoded the original product. A separate Iceberg reader using the read-only account found its matching create event after the Bronze commit. The reader needed the test-only Hadoop MapReduce jar for Parquet reads. The updated API successfully deleted and re-registered twice, including with an active slot. Both the task and connector returned to RUNNING, and a new product was independently read back from Bronze. The active slot was present again. The full Maven integration build and merged gate passed with 507/554 API lines and 194/233 branches covered. The API image scan reported zero fixable high or critical findings. Dependency policy, repository guards and 110 Bats tests passed.
 
 [PR #12](https://github.com/utkarshmankad/cdc-lab/pull/12) records the M08 completion checklist in `plan.md` and the PR reference in `architecture.md` and `CHANGELOG.md`. OpenAPI parity passed for all 22 error codes.
+
+## 2026-12-12 — M06 `cdc-sink` Silver path with LSN guard
+
+Each micro-batch is now applied to the Silver tables: one current row per key, soft deletes, and no change on replay. The owner approved amending D16, because the pure LSN rule lost updates of transactions that were open during a snapshot.
+
+| File | Change and reason |
+|---|---|
+| `modules/cdc-sink/pom.xml` | Move `hadoop-mapreduce-client-core` to runtime scope, because the sink now reads Parquet. Add the DuckDB JDBC driver 2.0.1 for tests. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/CdcSinkApplication.java` | Wire the Silver writer into the pipeline. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/SinkConfig.java` | Add `CDC_SINK_SILVER_INDEX_MAX_KEYS` (default 100,000). |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/bronze/ChangeEvent.java` | New. A parsed event: the Bronze envelope, the typed row image and the commit LSN. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/bronze/EnvelopeParser.java` | Return a `ChangeEvent`. Take the LSN of incremental snapshot reads from `source.sequence`, where Debezium puts it. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/lakehouse/LakehouseTables.java` | Add the guard column `source_commit_lsn` to every Silver table, and name the guard columns and the heartbeat table. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/metrics/HeartbeatStalenessGauge.java` | New. Source time of the last heartbeat committed to Silver. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/metrics/SinkMetrics.java` | Add the Silver outcome counter and the freshness histogram, and expose the heartbeat gauge. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/pipeline/BatchProcessor.java` | Map events before anything is written, and apply them to Silver after the Bronze append. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/silver/ApplyOutcome.java` | New. The outcome labels of design.md. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/silver/BatchCoalescer.java` | New. The last event per primary key of a batch. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/silver/IcebergSilverWriter.java` | New. Guarded merge-on-read writes in one validated `RowDelta` per table and batch. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/silver/RowLocation.java` | New. Where a Silver row is stored, with its guard state. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/silver/SilverChange.java` | New. An event mapped to its Silver table. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/silver/SilverIndex.java` | New. The bounded in-memory index of row locations at one snapshot. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/silver/SilverLsnGuard.java` | New. The comparison rule of D16 as amended. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/silver/SilverResult.java` | New. Outcomes and written keys of one batch. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/silver/SilverRowMapper.java` | New. Converts row images to the current table schema, or rejects them as poison pills. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/silver/SilverState.java` | New. The guard columns of a row. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/silver/SilverWriter.java` | New. The contract of the Silver writer. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/DebeziumAvro.java` | Build envelopes for any table, with `source.sequence`, and snapshot reads without an LSN, as Debezium emits them. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/RetailAvro.java` | New. Full row schemas of the five captured tables. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/SinkStack.java` | New. Containers and helpers shared by the integration tests, extracted from `SinkBronzeIT`. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/SinkBronzeIT.java` | Use `SinkStack`. Assertions are unchanged. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/SinkSilverIT.java` | New. The whole sink, with every Silver row checked by DuckDB. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/SinkConfigTest.java` | Cover the new setting. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/bronze/EnvelopeParserTest.java` | Cover the row image, the commit LSN and snapshot reads without an LSN. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/dlq/DlqRouterTest.java` | Pass a Silver writer to the processor. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/lakehouse/LakehouseTablesTest.java` | Expect `source_commit_lsn`. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/lakehouse/StorageTier.java` | Expose the read-only object-store secret to tests. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/metrics/HeartbeatStalenessGaugeTest.java` | New. The gauge moves only after the Silver commit, and never backwards. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/metrics/MetricsServerTest.java` | Cover the new metric names, and that the histogram reaches past 300 s. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/pipeline/BatchProcessorTest.java` | Cover Silver ordering, replay, misfits and failures. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/pipeline/PipelineFixture.java` | Add an in-memory Silver writer and the heartbeat topic. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/silver/BatchCoalescerTest.java` | New. Coalescing order and skip counts. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/silver/IcebergSilverWriterTest.java` | New. The writer on an in-memory catalog, including replay, restart, a bounded index and racing writers. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/silver/InMemorySilverWriter.java` | New. The guard over maps, for pipeline tests. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/silver/SilverLsnGuardTest.java` | New. The comparison rule, including a transaction open during a snapshot and replay from any point. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/silver/SilverRowMapperTest.java` | New. Type conversion and rejected rows. |
+| `AGENTS.md` | Amend the Silver write invariant for live events against snapshot reads (owner decision). |
+| `architecture.md` | Amend §4.2 and D16, and append the M06 change-log entry. |
+| `database.md` | Document `source_commit_lsn` and the LSN source of snapshot reads. |
+| `specs.md` | Align the snapshot-precedence wording with D16. |
+| `testing.md` | Align the guard test scope and the experiment 4 assertion with D16. |
+| `design.md` | Align the outcome panel description with D16. |
+| `security.md` | Refer to the guard rules instead of restating them. |
+| `README.md` | Align the Silver summary with D16. |
+| `docs/m06-sink-silver.md` | New. Behaviour, metrics, upgrade note, acceptance evidence and five Tentative RCAs. |
+| `plan.md` | Record M06 and its amended guard rule. |
+| `CHANGELOG.md` | Record this inventory. |
+
+**Verification:**
+- **Maven (JDK 21):** Spotless, Checkstyle and `verify -Pintegration` pass for `common-observability` and `cdc-sink`: 28 + 156 unit tests and 4 integration tests, including `SinkSilverIT`. SpotBugs/FindSecBugs at Low finds 0. `cdc-sink` unit tests alone cover 92% of lines and branches.
+- **Compose:** after 90 s of load with three concurrent incremental snapshots, Silver equalled the source, with no DLQ record and no duplicate key. A full offset replay added no Silver snapshot. A catalog outage drained without loss. An update held open across a snapshot read reached Silver.
+- **Image:** trivy reports 0 fixable HIGH/CRITICAL findings for `cdc-sink`.
+- **CI scripts and guards:** 110/110 Bats tests, shellcheck, the PII, forbidden-file and workflow guards, gitleaks and the compose budget pass.
+- **Not run locally:** `ControlPlaneContractIT` and the full 18-service stack. Remote Phase 16 must pass before the draft is marked ready.
+
+**PR:** [PR #13](https://github.com/utkarshmankad/cdc-lab/pull/13).

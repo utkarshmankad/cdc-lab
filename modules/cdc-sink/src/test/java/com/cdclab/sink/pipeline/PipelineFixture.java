@@ -7,6 +7,7 @@ import com.cdclab.sink.bronze.EnvelopeParser;
 import com.cdclab.sink.decode.ConfluentAvroDecoder;
 import com.cdclab.sink.dlq.DlqRouter;
 import com.cdclab.sink.metrics.SinkMetrics;
+import com.cdclab.sink.silver.InMemorySilverWriter;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -21,13 +22,16 @@ import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.producer.MockProducer;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
 
-/** A batch processor over an in-memory Bronze writer and DLQ producer. */
+/** A batch processor over in-memory Bronze and Silver writers and a mock DLQ producer. */
 final class PipelineFixture implements BronzeWriter {
 
   static final String PRODUCTS = "cdc.public.products";
   static final String ORDERS = "cdc.public.orders";
   static final TableIdentifier PRODUCTS_RAW = TableIdentifier.of("retail_bronze", "products_raw");
   static final TableIdentifier ORDERS_RAW = TableIdentifier.of("retail_bronze", "orders_raw");
+  static final String HEARTBEAT = "cdc.public.cdc_heartbeat";
+  static final TableIdentifier HEARTBEAT_RAW =
+      TableIdentifier.of("retail_bronze", "cdc_heartbeat_raw");
   static final Instant NOW = Instant.parse("2026-12-12T08:00:00Z");
 
   /** One committed Bronze append. */
@@ -39,13 +43,15 @@ final class PipelineFixture implements BronzeWriter {
   final SinkMetrics metrics = new SinkMetrics(registry);
   final MockProducer<byte[], byte[]> dlqProducer =
       new MockProducer<>(true, null, new ByteArraySerializer(), new ByteArraySerializer());
+  final InMemorySilverWriter silver = new InMemorySilverWriter();
   final BatchProcessor processor =
       new BatchProcessor(
           new EnvelopeParser(new ConfluentAvroDecoder(DebeziumAvro.lookup())),
           this,
+          silver,
           new DlqRouter(dlqProducer, clock),
           metrics,
-          Map.of(PRODUCTS, PRODUCTS_RAW, ORDERS, ORDERS_RAW),
+          Map.of(PRODUCTS, PRODUCTS_RAW, ORDERS, ORDERS_RAW, HEARTBEAT, HEARTBEAT_RAW),
           clock);
 
   /** How many of the next appends fail. */

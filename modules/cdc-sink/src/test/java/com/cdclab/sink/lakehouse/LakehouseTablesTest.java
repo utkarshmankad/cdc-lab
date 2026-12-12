@@ -18,6 +18,7 @@ class LakehouseTablesTest {
   private static final List<String> GUARD_COLUMNS =
       List.of(
           "source_lsn",
+          "source_commit_lsn",
           "source_op",
           "source_ts_ms",
           "is_snapshot",
@@ -101,6 +102,7 @@ class LakehouseTablesTest {
               .toList();
       assertThat(tail).as(definition.identifier().toString()).isEqualTo(GUARD_COLUMNS);
       assertColumn(definition, "source_lsn", Types.LongType.get(), true);
+      assertColumn(definition, "source_commit_lsn", Types.LongType.get(), true);
       assertColumn(definition, "source_op", Types.StringType.get(), true);
       assertColumn(definition, "source_ts_ms", Types.LongType.get(), true);
       assertColumn(definition, "is_snapshot", Types.BooleanType.get(), true);

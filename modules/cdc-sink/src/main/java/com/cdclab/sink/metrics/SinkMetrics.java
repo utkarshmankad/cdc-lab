@@ -1,5 +1,6 @@
 package com.cdclab.sink.metrics;
 
+import com.cdclab.sink.silver.ApplyOutcome;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
@@ -11,11 +12,22 @@ import java.util.Objects;
  * The sink's Micrometer meters (design.md section "Metric ownership"). Prometheus names: {@code
  * cdc_sink_events_processed_total{table,op}}, {@code cdc_sink_dlq_records_total{topic}}, {@code
  * cdc_sink_tombstones_skipped_total{topic}}, {@code
- * cdc_sink_iceberg_commit_duration_seconds{layer}} and {@code cdc_sink_batches_committed_total}.
+ * cdc_sink_iceberg_commit_duration_seconds{layer}}, {@code
+ * cdc_sink_silver_apply_total{table,outcome}}, {@code cdc_end_to_end_freshness_seconds{table}},
+ * {@code cdc_sink_heartbeat_last_source_ts_seconds} and {@code cdc_sink_batches_committed_total}.
  */
 public final class SinkMetrics {
 
+  /**
+   * Histogram range of the freshness timer: it must reach past the 300 s alert threshold, which
+   * Micrometer's default upper bound of 30 s would hide.
+   */
+  private static final Duration MIN_FRESHNESS = Duration.ofMillis(100);
+
+  private static final Duration MAX_FRESHNESS = Duration.ofHours(1);
+
   private final MeterRegistry registry;
+  private final HeartbeatStalenessGauge heartbeat;
 
   /**
    * Creates the metrics on a registry.
@@ -24,10 +36,12 @@ public final class SinkMetrics {
    */
   public SinkMetrics(MeterRegistry registry) {
     this.registry = Objects.requireNonNull(registry, "registry");
+    this.heartbeat = new HeartbeatStalenessGauge(registry);
   }
 
   /**
-   * Registers the DLQ and tombstone counters at zero, so dashboards show 0 instead of no data.
+   * Registers the DLQ, tombstone and Silver counters at zero, so dashboards show 0 instead of no
+   * data.
    *
    * @param topics subscribed topics
    */
@@ -35,6 +49,9 @@ public final class SinkMetrics {
     for (String topic : topics) {
       dlqRecords(topic, 0);
       tombstonesSkipped(topic, 0);
+      for (ApplyOutcome outcome : ApplyOutcome.values()) {
+        silverApplied(sourceTable(topic), outcome, 0);
+      }
     }
   }
 
@@ -66,6 +83,49 @@ public final class SinkMetrics {
         .tag("topic", topic)
         .register(registry)
         .increment(count);
+    silverApplied(sourceTable(topic), ApplyOutcome.DLQ_ROUTED, count);
+  }
+
+  /**
+   * Counts what the LSN guard did with events of one Silver table.
+   *
+   * @param table source table name
+   * @param outcome what happened
+   * @param count number of events
+   */
+  public void silverApplied(String table, ApplyOutcome outcome, long count) {
+    Counter.builder("cdc.sink.silver.apply")
+        .description("Change events per Silver LSN-guard outcome")
+        .tag("table", table)
+        .tag("outcome", outcome.label())
+        .register(registry)
+        .increment(count);
+  }
+
+  /**
+   * Records the time from a source change to its Silver commit.
+   *
+   * @param table source table name
+   * @param freshness elapsed time; clock skew below zero counts as zero
+   */
+  public void freshness(String table, Duration freshness) {
+    Timer.builder("cdc.end.to.end.freshness")
+        .description("Time from the source change to its Silver commit")
+        .tag("table", table)
+        .publishPercentileHistogram()
+        .minimumExpectedValue(MIN_FRESHNESS)
+        .maximumExpectedValue(MAX_FRESHNESS)
+        .register(registry)
+        .record(freshness.isNegative() ? Duration.ZERO : freshness);
+  }
+
+  /**
+   * The gauge behind the heartbeat-staleness alert.
+   *
+   * @return the gauge
+   */
+  public HeartbeatStalenessGauge heartbeat() {
+    return heartbeat;
   }
 
   /**
@@ -95,6 +155,10 @@ public final class SinkMetrics {
         .publishPercentileHistogram()
         .register(registry)
         .record(duration);
+  }
+
+  private static String sourceTable(String topic) {
+    return topic.substring(topic.lastIndexOf('.') + 1);
   }
 
   /** Counts batches whose offsets were committed. */

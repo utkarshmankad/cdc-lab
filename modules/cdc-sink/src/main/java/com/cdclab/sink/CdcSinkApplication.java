@@ -12,6 +12,7 @@ import com.cdclab.sink.metrics.MetricsServer;
 import com.cdclab.sink.metrics.SinkMetrics;
 import com.cdclab.sink.pipeline.BatchProcessor;
 import com.cdclab.sink.pipeline.SinkLoop;
+import com.cdclab.sink.silver.IcebergSilverWriter;
 import io.micrometer.core.instrument.binder.jvm.JvmMemoryMetrics;
 import io.micrometer.core.instrument.binder.jvm.JvmThreadMetrics;
 import io.micrometer.prometheusmetrics.PrometheusConfig;
@@ -108,6 +109,7 @@ public final class CdcSinkApplication implements AutoCloseable {
                     new SchemaRegistrySchemaLookup(
                         config.schemaRegistry(), HttpClient.newHttpClient()))),
             new IcebergBronzeWriter(catalog, 1),
+            new IcebergSilverWriter(catalog, 1, config.silverIndexMaxKeys()),
             new DlqRouter(producer, Clock.systemUTC()),
             metrics,
             config.topicTables(),

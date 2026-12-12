@@ -43,9 +43,24 @@ public final class LakehouseTables {
           "write.update.mode", "merge-on-read",
           "write.merge.mode", "merge-on-read");
 
+  /** The operational table whose events measure liveness. */
+  public static final String HEARTBEAT = "cdc_heartbeat";
+
   /** Source tables captured by Debezium, in their Bronze and Silver order. */
   public static final List<String> SOURCE_TABLES =
-      List.of("products", "orders", "order_items", "price_changes", "cdc_heartbeat");
+      List.of("products", "orders", "order_items", "price_changes", HEARTBEAT);
+
+  /** CDC guard and soft-delete columns of every Silver table, set by the sink. */
+  public static final Set<String> GUARD_COLUMNS =
+      Set.of(
+          "source_lsn",
+          "source_commit_lsn",
+          "source_op",
+          "source_ts_ms",
+          "is_snapshot",
+          "is_deleted",
+          "deleted_at",
+          "silver_updated_at");
 
   private static final List<TableDefinition> ALL = buildAll();
 
@@ -181,13 +196,14 @@ public final class LakehouseTables {
                     .optional("ts", Types.TimestampType.withZone())
                     .optional("seq", Types.LongType.get()))
             .schema("id");
-    return silver("cdc_heartbeat", schema, PartitionSpec.builderFor(schema));
+    return silver(HEARTBEAT, schema, PartitionSpec.builderFor(schema));
   }
 
   /** Common CDC guard and soft-delete columns of every Silver table (database.md section 3.2). */
   private static Columns withGuardColumns(Columns columns) {
     return columns
         .required("source_lsn", Types.LongType.get())
+        .required("source_commit_lsn", Types.LongType.get())
         .required("source_op", Types.StringType.get())
         .required("source_ts_ms", Types.LongType.get())
         .required("is_snapshot", Types.BooleanType.get())
