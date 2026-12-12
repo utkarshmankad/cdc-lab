@@ -397,3 +397,57 @@ Each micro-batch is now applied to the Silver tables: one current row per key, s
 **Snapshot delivery.** On the M08 base, the M05 sink rejected two incremental reads missing `source.lsn`. The API indexed the sanitized DLQ metadata. A separate fresh Compose stack with the M06 sink from PR #13 (35e0d75) processed one product create and one incremental read with zero product DLQ entries. Deploy the M06 sink for this path. M09 tracks the signal as REQUESTED until a completion feed exists.
 
 [PR #14](https://github.com/utkarshmankad/cdc-lab/pull/14) records the M09 checklist in `plan.md` and verification in `architecture.md` and `CHANGELOG.md`. Full Maven integration and coverage gates passed with 918/995 API lines and 320/375 branches covered. Nine contract tests exercised all seven registry modes. OpenAPI parity matched all 23 error codes. Dependency policy, API image scan, repository guards and 110 Bats tests passed.
+
+## 2026-12-12 — M10 Prometheus, alerts, Alertmanager and Grafana
+
+Add the observability stack: metrics from every service, the three mandatory alerts with their delivery to the control-plane API, and three Grafana dashboards.
+
+| File | Change and reason |
+|---|---|
+| `.env.example` | Add the secret of the metrics-only MinIO account and the Grafana password. |
+| `docker-compose.yml` | Add `prometheus`, `alertmanager`, `grafana`, `postgres-exporter` and `kafka-exporter` with the limits of architecture.md §7, the JMX exporter agent on the ten Confluent JVMs, the webhook secret, and the volume that hands Prometheus its MinIO token. |
+| `infra/alertmanager/alertmanager.yml` | New. One route to the control-plane webhook, authenticated with the mounted `WebhookSecret`. |
+| `infra/grafana/dashboards/cdc-control-plane-iceberg.json` | New. Dashboard 3 of design.md. |
+| `infra/grafana/dashboards/cdc-pipeline-overview.json` | New. Dashboard 1 of design.md, also the Grafana home page. |
+| `infra/grafana/dashboards/cdc-streaming-ha.json` | New. Dashboard 2 of design.md. |
+| `infra/grafana/provisioning/dashboards/cdc-lab.yml` | New. Load the dashboards from files, read-only. |
+| `infra/grafana/provisioning/datasources/prometheus.yml` | New. The default datasource, UID `prometheus`. |
+| `infra/jmx-exporter/kafka-connect.yml` | New. Rebalance, task state and Debezium snapshot metrics. |
+| `infra/jmx-exporter/kafka.yml` | New. Replication, controller and traffic metrics of the brokers. |
+| `infra/jmx-exporter/schema-registry.yml` | New. Registered schemas and refused registrations. |
+| `infra/jmx-exporter/zookeeper.yml` | New. Leader, latency, connection and znode metrics. |
+| `infra/minio/bootstrap.sh` | Create the account `prometheus_metrics` and write its metrics token for Prometheus. |
+| `infra/postgres-exporter/queries.yaml` | New. `pg_replication_slot_wal_retained_bytes` per slot. |
+| `infra/prometheus/cdc.rules.yml` | New. The three mandatory alerts. |
+| `infra/prometheus/prometheus.yml` | New. 15 s scrapes of all 19 targets, and the Alertmanager address. |
+| `infra/prometheus/secrets/minio-metrics-token` | New. Placeholder that lets `promtool check config` resolve the token path. The real token is mounted over it. |
+| `infra/prometheus/tests/cdc.test.yml` | New. `promtool` unit tests of the alert rules. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/CdcSinkApplication.java` | Export the resident memory of the process. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/lakehouse/LakehouseBootstrapIT.java` | Test that the metrics token opens only the metrics endpoints. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/lakehouse/StorageTier.java` | Give the bootstrap its new variables and expose the token. |
+| `modules/common-observability/src/main/java/com/cdclab/observability/ProcessMemoryMetrics.java` | New. `process_resident_memory_bytes`, which Micrometer lacks. |
+| `modules/common-observability/src/test/java/com/cdclab/observability/ProcessMemoryMetricsTest.java` | New. Parsing, missing values and platforms without procfs. |
+| `modules/control-plane-api/src/main/java/com/cdclab/controlplane/AlertController.java` | Store no end time for a firing alert. Alertmanager sends `0001-01-01`. |
+| `modules/control-plane-api/src/main/java/com/cdclab/controlplane/ConnectClient.java` | Expose the worker host names. |
+| `modules/control-plane-api/src/main/java/com/cdclab/controlplane/ConnectStatusPoller.java` | New. Connector state, failed tasks and tasks per worker. |
+| `modules/control-plane-api/src/main/java/com/cdclab/controlplane/ControlPlaneApplication.java` | Export the resident memory of the process. |
+| `modules/control-plane-api/src/main/java/com/cdclab/controlplane/ExperimentMetrics.java` | New. `cdc_experiment_active` for the Grafana annotations. |
+| `modules/control-plane-api/src/main/java/com/cdclab/controlplane/IdempotencyService.java` | Count new, replayed and conflicting requests. |
+| `modules/control-plane-api/src/main/java/com/cdclab/controlplane/OperationsController.java` | Use the shared list of experiment types. |
+| `modules/control-plane-api/src/main/resources/application.properties` | Publish the latency histogram, and give the scheduled jobs three threads so that they do not delay each other. |
+| `modules/control-plane-api/src/test/java/com/cdclab/controlplane/ConnectStatusPollerTest.java` | New. How connector and task states combine. |
+| `modules/control-plane-api/src/test/java/com/cdclab/controlplane/ControlPlaneContractIT.java` | Cover the new metrics, the Prometheus endpoint and the zero end time. |
+| `scripts/ci/tests/lakehouse_config.bats` | Allow exactly one MinIO admin action, `admin:Prometheus`. Any other still fails. |
+| `scripts/ci/tests/observability_config.bats` | New. Run the alert tests and check the observability configuration. |
+| `architecture.md` | Record the versions, the JMX exporter on ZooKeeper, and the M10 change-log entry. |
+| `design.md` | Align panels, queries, alert expressions and metric owners with what the services export. |
+| `security.md` | Document the metrics account and the observability interfaces. |
+| `docs/m10-observability.md` | New. How it works, acceptance evidence, Tentative RCAs and known limits. |
+| `plan.md` | Record M10. |
+| `CHANGELOG.md` | Record this inventory. |
+
+**Verification:**
+- **Maven (JDK 21):** Spotless, Checkstyle, `verify -Pintegration`, `-Pcontracts` and the coverage gate pass: 204 unit and 16 integration tests. SpotBugs/FindSecBugs at Low finds 0. OpenAPI parity matches all 23 error codes.
+- **Compose:** from empty volumes all 22 core containers are healthy and all 19 targets are up. One outage fired and resolved all three alerts, and the API stored each once per state.
+- **CI scripts and guards:** 121/121 Bats tests, shellcheck, actionlint, promtool, amtool, the PII, forbidden-file and workflow guards, gitleaks and the compose budget (7,296 MiB) pass.
+- **Images:** Trivy reports 0 fixable HIGH/CRITICAL findings for the two rebuilt project images. Third-party images are listed in [docs/m10-observability.md](docs/m10-observability.md).
