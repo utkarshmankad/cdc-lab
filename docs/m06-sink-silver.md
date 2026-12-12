@@ -93,5 +93,5 @@ The Silver tables gained the required column `source_commit_lsn`. The sink refus
 
 ## Known limits
 
-- **Small files.** Every batch adds files and a snapshot to each table it changes, and nothing compacts or expires them yet. Table metadata and the index build at start-up grow with them.
+- **Small files.** Every batch adds files and a snapshot to each table it changes, and nothing compacts or expires them yet. Table metadata and the index build at start-up grow with them. Under 10 minutes of sustained load this led to [incident #16](https://github.com/utkarshmankad/cdc-lab/issues/16); see [Runbook H](../debugging.md).
 - **First transaction after the initial snapshot.** Debezium sends no commit LSN for it, so its own LSN is used. If it was already open while the replication slot was created and it updated a row the snapshot then read, that update could still be skipped.

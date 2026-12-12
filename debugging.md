@@ -93,6 +93,7 @@ Before applying remediation, record a **Tentative RCA** based on the findings ga
 - **Tentative RCA Matrix:**
   - *If `cdc-sink` logs show `ConnectException` to `minio` or `iceberg-rest`:* Target Lakehouse outage (Experiment #5) (*High confidence*).
   - *If `cdc-sink` container exited:* Sink outage or OOMKill (*High confidence*).
+  - *If `RestartCount` of `cdc-sink` is above 0 and lag climbs in steps:* OOM crash loop, see Runbook H (*High confidence*). The container reports `healthy` and `OOMKilled=false` between kills.
   - *If `cdc-sink` running with high commit latency:* Oversized Iceberg Silver merge batch or MinIO I/O bottleneck (*Medium confidence*).
 - **Safe Remediation:** Restore `minio` / `iceberg-rest` / `cdc-sink`; monitor linear lag drain on Dashboard 1; confirm `cdc-sink` resumes cleanly from last committed offset without Silver LSN corruption.
 
@@ -115,7 +116,158 @@ Before applying remediation, record a **Tentative RCA** based on the findings ga
 - **Safe Remediation:** Inspect `correlationId` in `logs` and `logsDump` (never bypassing redaction); refresh client-credentials token or generate a fresh `Idempotency-Key` UUID for distinct requests.
 
 ### Runbook G: Colima 8 GiB Memory Pressure / OOMKill (`ExitCode=137`)
-- **Typical Findings:** One or more containers show `OOMKilled=true`; Colima VM swap thrashing; `docker stats` total approaching `8,192 MiB`.
+- **Typical Findings:** One or more containers show `OOMKilled=true`, or a `RestartCount` above 0 (a restart policy resets `OOMKilled`; the kernel log keeps every kill, see Runbook H step 3); Colima VM swap thrashing; `docker stats` total approaching `8,192 MiB`.
 - **Tentative RCA Matrix:**
   - *If JVM container OOMKilled:* `-Xmx` + off-heap/Metaspace (e.g., Parquet buffers in `cdc-sink`) exceeded `mem_limit` (*High confidence*).
 - **Safe Remediation:** Tune batch size (`max.poll.records`) or GC flags (`-XX:MaxMetaspaceSize`) within the container's `mem_limit`; verify total Compose limits stay at **≤ 7,296 MiB** (`≤ 8,192 MiB` hard cap).
+
+### Runbook H: `cdc-sink` Crash Loop, Rising Lag & Small-File Build-Up
+Written after [incident #16](https://github.com/utkarshmankad/cdc-lab/issues/16). The full record is at the end of this runbook.
+
+#### H.1 Symptoms
+- `CdcFreshnessP95Breach` fires. "Total Consumer Lag" rises in steps and never falls.
+- "Iceberg Commit Latency & Snapshot Rate" drops to zero. Commit latency and the freshness percentiles go **blank**. These panels are rates over 1 minute, and without commits there is nothing to calculate. Grafana is not broken. Read the heartbeat age and the lag instead.
+- "MinIO Storage" keeps growing although little is committed.
+- `docker compose ps` still says `healthy`.
+
+#### H.2 Detection steps
+Run them in order. None of them changes anything.
+
+1. **Is the source side healthy?** If the connector is `RUNNING` and the slot retains little WAL, the fault is in the sink or the lakehouse.
+   ```bash
+   docker exec postgres-source psql -U postgres -d retail -c "SELECT slot_name, active, pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)) AS retained FROM pg_replication_slots"
+   ```
+2. **Is the sink restarting?** Use `RestartCount`. Do not rely on `OOMKilled` or on the health status.
+   ```bash
+   docker inspect cdc-sink --format 'restarts={{.RestartCount}} started={{.State.StartedAt}} oom={{.State.OOMKilled}} exit={{.State.ExitCode}}'
+   ```
+3. **Who killed it?** The kernel log of the VM keeps every kill. The sink runs as UID 10002. Its times are local, not UTC.
+   ```bash
+   colima ssh -- sudo dmesg -T | grep -i "killed process"
+   ```
+4. **How close is it to the limit?** In `memory.events`, `max` counts how often the limit was hit.
+   ```bash
+   docker exec cdc-sink sh -c 'cat /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.events'
+   ```
+5. **When did it start?** In Prometheus (`http://127.0.0.1:9090`), over the last hour:
+   - `sum(clamp_min(kafka_consumergroup_lag{consumergroup="cdc-sink"}, 0))`
+   - `sum by (layer) (rate(cdc_sink_iceberg_commit_duration_seconds_count[1m]))`
+   - `resets(cdc_sink_batches_committed_total[1h])` gives a lower bound for the number of restarts; quick ones fall between two scrapes.
+   - `sum by (area) (jvm_memory_committed_bytes{job="cdc-sink"})` and `process_resident_memory_bytes{job="cdc-sink"}`
+6. **What does the log say?** Filter the codec lines first: there are about 60,000 per restart.
+   ```bash
+   docker logs cdc-sink 2>&1 | grep -v CodecPool | grep -E 'Committed snapshot|ScanReport|WARN|ERROR|AuthManagers' | tail -40 | cut -c1-300
+   ```
+   A new `AuthManagers Loading` line without an error before it means that the process was killed from outside.
+7. **Are the tables fragmented?** Every index build logs a `ScanReport`. Compare `resultDataFiles`, `resultDeleteFiles` (delete files summed over all data files) and the planning time.
+   ```bash
+   docker logs cdc-sink 2>&1 | grep ScanReport | grep -oE 'tableName=[a-z_.]+|totalDuration=[^,]+|result(Data|Delete)Files=[^}]+' | tail -12
+   ```
+
+#### H.3 Tentative RCA matrix
+- *Kernel kills of UID 10002, and `ScanReport`s with tens of thousands of delete files:* small-file build-up makes every start slow and memory-hungry (*High confidence*).
+- *Kernel kills, but short `ScanReport`s:* the JVM settings do not fit the limit under load (*High confidence*). Heap, metaspace, code cache, threads, GC and zstd buffers must all fit into `mem_limit`.
+- *No kills and no restarts, but single batches take tens of seconds:* a Silver table has more rows than `CDC_SINK_SILVER_INDEX_MAX_KEYS` (default 100,000). Every batch with unknown keys then scans the table (*Medium confidence*; derived from the code, not yet observed).
+- *Restarts with an error or exit code 3 in the log:* not this runbook. Read the error.
+
+#### H.4 Safe remediation
+Never reset offsets, drop the slot, or delete files in MinIO. Kafka holds every event, and offsets move only after an Iceberg commit, so waiting loses nothing.
+
+1. Open an incident issue with the Tentative RCA (section 3).
+2. Stop optional load. Stop `kafka-ui` if it runs: `docker compose --profile ui stop kafka-ui`. This frees 512 MiB of the memory budget.
+3. Give the sink more memory, larger batches and a larger index for the drain. Put this in a file **outside the repository**, for example `~/sink-drain.yml`:
+   ```yaml
+   services:
+     cdc-sink:
+       mem_limit: 1024m
+       environment:
+         JAVA_OPTS: "-Xms256m -Xmx640m -XX:MaxMetaspaceSize=96m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC"
+         CDC_SINK_MAX_POLL_RECORDS: "5000"
+         CDC_SINK_SILVER_INDEX_MAX_KEYS: "1000000"
+   ```
+   ```bash
+   docker compose -f docker-compose.yml -f ~/sink-drain.yml up -d --no-deps cdc-sink
+   ```
+   With `kafka-ui` stopped, all limits together are 7,808 MiB, below the 8,192 MiB ceiling. **Do not start `kafka-ui` while this setting is active:** together they exceed the ceiling.
+4. Be patient. Lag stays flat while the index is built (2.5 minutes in incident #16), then falls quickly.
+5. **Do not go back to the committed settings while the tables are fragmented.** The next start would enter the loop again. Keep the override until the tables have been compacted. In a lab whose data may be thrown away, `docker compose down -v` is the alternative; it deletes **all** local data.
+
+#### H.5 Verification
+- [ ] Lag is 0, and `RestartCount` stays 0 during the drain.
+- [ ] `CdcFreshnessP95Breach` resolves. It can take 5 minutes after the drain, because it looks at the last 5 minutes.
+- [ ] `sum(cdc_sink_dlq_records_total)` did not grow.
+- [ ] Silver rows with `is_deleted = false` equal the source, by content and not only by count, and no primary key appears twice (DuckDB with the `iceberg_readonly` account).
+
+#### H.6 Incident record: 2026-12-12 (issue #16)
+All times are UTC. All data is synthetic.
+
+| Time | Event |
+|---|---|
+| 15:02 | Randomized test traffic starts: 5 to 600 transactions per second, 8 clients. The sink makes about 2.2 commits per second and layer. Lag stays near 300. |
+| 15:12:44 | First kernel OOM kill, during a burst. |
+| 15:13–15:30 | Five more kills (15:15, 15:19, 15:23, 15:26, 15:30). Each start reads the Silver tables for 2 to 4 minutes, commits a few batches and is killed. |
+| 15:22:07 | `CdcFreshnessP95Breach` fires, 9.5 minutes after the first kill. |
+| 15:28 | The owner reports the incident. Lag 198,136. Diagnosis starts, read-only. |
+| 15:31:05 | Issue #16 is open with the Tentative RCA. Test traffic and `kafka-ui` are stopped. |
+| 15:31:16 | The sink is recreated with the settings of H.4. Lag 206,869. |
+| 15:33:50 | The indexes are built; the drain starts. |
+| 15:34:30 | Lag 0. |
+| 15:39:22 | The alert resolves. |
+
+**Root cause.** Two weaknesses that meet:
+1. *No compaction.* Each micro-batch adds one data file and one position-delete file per touched partition, and nothing merges them. After 10 minutes:
+
+   | Table | Scan at start-up | Data files | Delete files | Delete-file references |
+   |---|---:|---:|---:|---:|
+   | `products` (about 4,000 rows) | 83 s | 1,262 | 1,223 | 157,764 |
+   | `order_items` | 52 s | 3,204 | 833 | 31,592 |
+   | `orders` | 43 s | 401 | 391 | 76,841 |
+   | `price_changes` (never updated) | 1 s | 364 | 0 | 0 |
+
+   `price_changes` has as many data files as `orders` but no deletes, and loads in 1 s. The delete files are the cost.
+2. *Memory settings.* At the first kill the JVM had committed 286 MiB of heap and 137 MiB of non-heap memory, and its resident size was 507 of 512 MiB. `-Xmx320m` and 96 MiB of metaspace leave 96 MiB for everything else.
+
+**Trigger.** Ten minutes of sustained test traffic, about 440 micro-batches. Any similar load would have done the same.
+
+**Contributing factors.**
+- No alert watches sink restarts or rising lag.
+- `docker compose ps` hid the crash loop.
+- The small-file limit was known ([M06 record](docs/m06-sink-silver.md)), but not what it does to a restart.
+
+**Kernel log** (clock UTC+5:30):
+```text
+[20:42:44] Memory cgroup out of memory: Killed process 92219 (java) total-vm:1112776kB, anon-rss:514704kB, UID:10002
+[20:45:29] Memory cgroup out of memory: Killed process 171402 (java) total-vm:1161904kB, anon-rss:520320kB, UID:10002
+[20:49:08] Memory cgroup out of memory: Killed process 179951 (java) total-vm:1157716kB, anon-rss:520452kB, UID:10002
+[20:53:07] Memory cgroup out of memory: Killed process 191160 (java) total-vm:1167620kB, anon-rss:520672kB, UID:10002
+[20:56:38] Memory cgroup out of memory: Killed process 203341 (java) total-vm:1161896kB, anon-rss:520568kB, UID:10002
+[21:00:06] Memory cgroup out of memory: Killed process 214075 (java) total-vm:1164756kB, anon-rss:520484kB, UID:10002
+```
+
+**Sink log around the first kill** (codec lines removed, shortened):
+```text
+15:12:44.213 INFO SnapshotProducer Committed snapshot [REDACTED] (BaseRowDelta)
+15:12:44.806 INFO AuthManagers Loading AuthManager implementation: NoopAuthManager
+15:13:29.436 INFO SnapshotScan Scanning table lakehouse.retail_silver.order_items
+15:14:03.025 INFO LoggingMetricsReporter ScanReport{tableName=lakehouse.retail_silver.order_items, totalDuration=PT33.5S, resultDataFiles=3044, resultDeleteFiles=22536}
+```
+
+**Metrics:**
+
+| Time | Lag | Silver commits/s | Sink RSS (MiB) | Heartbeat age (s) |
+|---|---:|---:|---:|---:|
+| 15:05 | 196 | 2.24 | 438 | 17 |
+| 15:11 | 310 | 2.19 | 490 | 10 |
+| 15:12 | 6,266 | 2.34 | 507 | 24 |
+| 15:14 | 24,248 | 0.13 | 475 | 98 |
+| 15:18 | 81,853 | 0 | 473 | 170 |
+| 15:22 | 121,621 | 0 | 482 | 410 |
+| 15:28 | 198,136 | 0.18 | 464 | 770 |
+| 15:34:10 (draining) | 87,239 | – | 759 | – |
+| 15:34:30 | 0 | – | 802 | – |
+
+**Storage.** The bucket held 748 MiB. For `order_items` that was 24 MiB of data and 114 MiB of metadata, of which 102 MiB were 458 old `metadata.json` files. Every commit writes a new one that lists all snapshots, and none is removed.
+
+**Data check after recovery.** No live row differs between PostgreSQL and Silver: 4,202 products, 74,275 orders, 219,722 order items and 22,839 price changes. There are no duplicate `order_items` keys and no DLQ records.
+
+**Open follow-ups** (tracked in #16): compact Silver and expire snapshots; remove old metadata files after commits; make the JVM settings fit the limit; alert on sink restarts and rising lag.
