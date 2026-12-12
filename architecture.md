@@ -274,3 +274,9 @@ The Prometheus JMX exporter runs as an in-process `-javaagent` (no extra contain
 - **Impact:** the configured total is 5,248 MiB across 15 services. Phase 11 now also resolves `infra/*/pom.xml` before scanning. Evidence and Tentative RCAs: [M04 record](docs/m04-iceberg-lakehouse.md).
 
 **PR:** [PR #9](https://github.com/utkarshmankad/cdc-lab/pull/9).
+
+### 2026-12-12 — M07 control-plane database foundation (in progress)
+
+The API uses the existing control_plane database on postgres-control-plane. A separate cp_flyway role creates the seven domain tables and indexes in database.md §4. Explicit grants give cp_app_user DML on those tables only, keeping Flyway history and catalog data outside its permissions. The two roles add no containers or memory reservations. The new initialization script runs after catalog setup. For an existing M04 volume, set both new passwords in .env, recreate the database container with its volume intact and run the new role script once before migrating.
+
+The isolated PostgreSQL 16.16 check applied the baseline SQL directly and verified schema privileges, database isolation, client-scoped keys and 24-hour retention. Flyway application startup and the API acceptance checks remain pending. No PR has been opened.

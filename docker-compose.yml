@@ -336,9 +336,12 @@ services:
       POSTGRES_USER: "postgres"
       POSTGRES_PASSWORD: "${CDC_CONTROL_PLANE_ADMIN_PASSWORD:?set CDC_CONTROL_PLANE_ADMIN_PASSWORD in .env (cp .env.example .env)}"
       POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
+      CDC_CP_APP_PASSWORD: "${CDC_CP_APP_PASSWORD:?set CDC_CP_APP_PASSWORD in .env}"
+      CDC_CP_FLYWAY_PASSWORD: "${CDC_CP_FLYWAY_PASSWORD:?set CDC_CP_FLYWAY_PASSWORD in .env}"
       ICEBERG_CATALOG_DB_PASSWORD: "${ICEBERG_CATALOG_DB_PASSWORD:?set ICEBERG_CATALOG_DB_PASSWORD in .env (cp .env.example .env)}"
     volumes:
       - ./infra/postgres-control-plane/01-databases.sh:/docker-entrypoint-initdb.d/01-databases.sh:ro
+      - ./infra/postgres-control-plane/02-api-roles.sh:/docker-entrypoint-initdb.d/02-api-roles.sh:ro
       - postgres-control-plane-data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "control_plane"]

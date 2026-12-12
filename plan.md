@@ -252,7 +252,7 @@ M04 and M07 depend only on M03, so they may proceed in parallel. M10 needs both 
 ## Stage 4 — Control plane
 
 ### M07 — Control-Plane API foundation
-- **Status:** PENDING
+- **Status:** IN_PROGRESS
 - **Depends on:** M03
 - **Branch:** `feat/m07-control-plane-foundation`
 - **Sub-milestones:**

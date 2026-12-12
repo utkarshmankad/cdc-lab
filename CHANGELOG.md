@@ -176,3 +176,18 @@ Add the lakehouse storage tier: MinIO with least-privilege accounts, the Iceberg
 - **Not yet done:** remote Phase 16 must pass before the draft is marked ready.
 
 **PR:** [PR #9](https://github.com/utkarshmankad/cdc-lab/pull/9).
+
+## 2026-12-12 — M07 database foundation (in progress)
+
+| File | Change and reason |
+|---|---|
+| `plan.md` | Mark only M07 in progress on its isolated branch. |
+| `.env.example` | Add separate synthetic application and migration credentials. |
+| `docker-compose.yml` | Supply both credentials to the control-plane database and mount its role initialization script. |
+| `infra/postgres-control-plane/02-api-roles.sh` | Create separate runtime and migration roles after catalog isolation. |
+| `modules/control-plane-api/src/main/resources/db/migration/V1__control_plane.sql` | Add seven domain tables, cursor and retention indexes, uniqueness constraints and runtime DML grants. |
+| `modules/control-plane-api/src/test/scripts/check-baseline.sh` | Exercise the SQL and grants on a disposable instance of the pinned PostgreSQL image. |
+| `architecture.md` | Document ownership, isolation and existing-volume setup. |
+| `CHANGELOG.md` | Record this checkpoint and its verification scope. |
+
+ShellCheck, Compose configuration and the direct PostgreSQL 16.16 baseline check passed. Flyway startup, API tests, contracts and full CI remain pending. No PR yet.
