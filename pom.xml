@@ -8,6 +8,7 @@
   <name>CDC Lab</name>
   <modules>
     <module>modules/common-observability</module>
+    <module>modules/cdc-sink</module>
   </modules>
   <properties>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
