@@ -8,5 +8,11 @@ if [[ ! -f "$root/docker-compose.yml" ]]; then
   echo "compose-budget: no docker-compose.yml (no-compose-stack); nothing to check."
   exit 0
 fi
-docker compose --project-directory "$root" --profile '*' config --format json \
+# Render with the committed synthetic template, not a developer's local .env: required
+# variables (${VAR:?...}) then always resolve, and the result does not depend on local secrets.
+env_args=()
+if [[ -f "$root/.env.example" ]]; then
+  env_args=(--env-file "$root/.env.example")
+fi
+docker compose --project-directory "$root" "${env_args[@]}" --profile '*' config --format json \
   | REPO_ROOT="$root" python3 -I "$here/lib/compose_budget.py"

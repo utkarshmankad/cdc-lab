@@ -147,35 +147,38 @@ M04 and M07 depend only on M03, so they may proceed in parallel. M10 needs both 
   - [x] Killing any one broker keeps a produce/consume round trip working with `acks=all`. Recorded in the PR's Verification section.
 
 ### M03 — Source Postgres, Kafka Connect ×3 and Debezium
-- **Status:** PENDING
+- **Status:** DONE (PR #8)
 - **Depends on:** M02
 - **Branch:** `feat/m03-source-connect-debezium`
 - **Sub-milestones:**
-  - [ ] M03.1 — `postgres-source` (PostgreSQL 16):
+  - [x] M03.1 — `postgres-source` (PostgreSQL 16):
     - `wal_level=logical`, `max_slot_wal_keep_size=-1`.
     - `infra/postgres-source/` init SQL:
       - retail tables `products`, `orders`, `order_items`, `price_changes`;
       - `debezium_signal`, `cdc_heartbeat`, `wal_ballast` (outside the publication);
       - publication;
       - least-privilege roles per [security.md](security.md).
-  - [ ] M03.2 — `infra/kafka-connect/Dockerfile`:
+  - [x] M03.2 — `infra/kafka-connect/Dockerfile`:
     - Confluent Connect base pinned by digest.
     - Debezium PostgreSQL plugin and Avro converter, checksum-verified.
     - Non-root user.
-  - [ ] M03.3 — `connect-1..3`: distributed mode, internal topics RF 3 / ISR 2, `EnvVarConfigProvider`, password supplied as `${env:CDC_SOURCE_DB_PASSWORD}`.
-  - [ ] M03.4 — `infra/kafka-connect/retail-pg-source.json`, a reference connector config matching [architecture.md](architecture.md):
+  - [x] M03.3 — `connect-1..3`: distributed mode, internal topics RF 3 / ISR 2, `EnvVarConfigProvider`, password supplied as `${env:CDC_SOURCE_DB_PASSWORD}`.
+  - [x] M03.4 — `infra/kafka-connect/retail-pg-source.json`, a reference connector config matching [architecture.md](architecture.md):
     - `topic.prefix=cdc`;
     - signal collection;
     - heartbeat;
     - `tombstones.on.delete=false`;
     - `publication.autocreate.mode=disabled`.
-  - [ ] M03.5 — `stack-health.sh` extended with three checks:
+  - [x] M03.5 — `stack-health.sh` extended with three checks:
     - 3 Connect workers in the group;
     - plugin present;
     - source database reachable with logical replication.
+- **PR:** [PR #8](https://github.com/utkarshmankad/cdc-lab/pull/8).
+- **Verified baseline:** `postgres:16-alpine` 16.16 and `cp-kafka-connect` 7.9.11, both digest-pinned. Debezium PostgreSQL 3.7.1.Final, SHA-256-verified. The Avro converter 7.9.11 jar is SHA-256-pinned. The configured total is 4,352 MiB. Failover tuning: `scheduled.rebalance.max.delay.ms=10000` and `offset.flush.interval.ms=10000`. The image is hardened to 0 fixable HIGH/CRITICAL findings with no ignores ([docs/m03-source-connect.md](docs/m03-source-connect.md)).
+- **Verification:** On Colima, all 11 services are healthy in about 30 s and `stack-health.sh` passes all 7 checks. The connector is registered by hand. One insert per retail table, plus the heartbeat, arrives as Avro on `cdc.public.*` with key and value subjects. After `docker kill connect-1`, the task runs on a surviving worker 13–22 s later (three runs) from its stored offset, and post-failover changes arrive with no loss or duplicates. Each recorded fault fails only its own checks. Locally the image runs as non-root and trivy finds 0 fixable HIGH/CRITICAL. 100/100 CI-script Bats tests, shellcheck, actionlint, the guards, gitleaks, the compose budget and `compose config` pass. Maven verify, SpotBugs and the coverage gate pass; Java is unchanged. Remote Phase 16 must pass before owner review.
 - **Switches on CI:** Phase 12. The Connect image is built, checked as non-root and digest-pinned, then trivy-scanned.
 - **Done when:**
-  - [ ] With the connector registered by hand, inserts into all 4 retail tables and the heartbeat appear as Avro on `cdc.public.*` with registered subjects, and `docker kill connect-1` reassigns the task to a surviving worker.
+  - [x] With the connector registered by hand, inserts into all 4 retail tables and the heartbeat appear as Avro on `cdc.public.*` with registered subjects, and `docker kill connect-1` reassigns the task to a surviving worker.
 
 ---
 

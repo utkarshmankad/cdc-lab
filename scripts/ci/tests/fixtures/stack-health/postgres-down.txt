@@ -1,0 +1,103 @@
+=== zookeeper-1
+Zookeeper version: 3.8.7-9085db92dd679e1e90a63bfe6ae6345ab6cbc4ae, built on 2026-09-03 17:57 UTC
+Latency min/avg/max: 0/0.2254/2
+Received: 82
+Sent: 81
+Connections: 2
+Outstanding: 0
+Zxid: 0x10000024d
+Mode: follower
+Node count: 263
+=== zookeeper-2
+Zookeeper version: 3.8.7-9085db92dd679e1e90a63bfe6ae6345ab6cbc4ae, built on 2026-09-03 17:57 UTC
+Latency min/avg/max: 0/0.0/0
+Received: 40
+Sent: 39
+Connections: 1
+Outstanding: 0
+Zxid: 0x10000024d
+Mode: follower
+Node count: 263
+=== zookeeper-3
+Zookeeper version: 3.8.7-9085db92dd679e1e90a63bfe6ae6345ab6cbc4ae, built on 2026-09-03 17:57 UTC
+Latency min/avg/max: 0/1.2759/18
+Received: 1316
+Sent: 1333
+Connections: 3
+Outstanding: 0
+Zxid: 0x10000024d
+Mode: leader
+Node count: 263
+Proposal sizes last/min/max: 231/36/866
+=== brokers
+kafka-2:9092 (id: 2 rack: null) -> (
+kafka-1:9092 (id: 1 rack: null) -> (
+kafka-3:9092 (id: 3 rack: null) -> (
+=== consumer-offsets
+Topic: __consumer_offsets	TopicId: NWBYvDjXRceigRheIMAskw	PartitionCount: 50	ReplicationFactor: 3	Configs: compression.type=producer,min.insync.replicas=2,cleanup.policy=compact,segment.bytes=104857600,unclean.leader.election.enable=false
+	Topic: __consumer_offsets	Partition: 0	Leader: 1	Replicas: 1,3,2	Isr: 1,3,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 1	Leader: 2	Replicas: 2,1,3	Isr: 1,3,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 2	Leader: 3	Replicas: 3,2,1	Isr: 3,1,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 3	Leader: 1	Replicas: 1,2,3	Isr: 1,3,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 4	Leader: 2	Replicas: 2,3,1	Isr: 3,1,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 5	Leader: 3	Replicas: 3,1,2	Isr: 3,1,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 6	Leader: 1	Replicas: 1,3,2	Isr: 1,3,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 7	Leader: 2	Replicas: 2,1,3	Isr: 1,3,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 8	Leader: 3	Replicas: 3,2,1	Isr: 3,1,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 9	Leader: 1	Replicas: 1,2,3	Isr: 1,3,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 10	Leader: 2	Replicas: 2,3,1	Isr: 3,1,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 11	Leader: 3	Replicas: 3,1,2	Isr: 3,1,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 12	Leader: 1	Replicas: 1,3,2	Isr: 1,3,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 13	Leader: 2	Replicas: 2,1,3	Isr: 1,3,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 14	Leader: 3	Replicas: 3,2,1	Isr: 3,1,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 15	Leader: 1	Replicas: 1,2,3	Isr: 1,3,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 16	Leader: 2	Replicas: 2,3,1	Isr: 3,1,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 17	Leader: 3	Replicas: 3,1,2	Isr: 3,1,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 18	Leader: 1	Replicas: 1,3,2	Isr: 1,3,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 19	Leader: 2	Replicas: 2,1,3	Isr: 1,3,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 20	Leader: 3	Replicas: 3,2,1	Isr: 3,1,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 21	Leader: 1	Replicas: 1,2,3	Isr: 1,3,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 22	Leader: 2	Replicas: 2,3,1	Isr: 3,1,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 23	Leader: 3	Replicas: 3,1,2	Isr: 3,1,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 24	Leader: 1	Replicas: 1,3,2	Isr: 1,3,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 25	Leader: 2	Replicas: 2,1,3	Isr: 1,3,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 26	Leader: 3	Replicas: 3,2,1	Isr: 3,1,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 27	Leader: 1	Replicas: 1,2,3	Isr: 1,3,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 28	Leader: 2	Replicas: 2,3,1	Isr: 3,1,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 29	Leader: 3	Replicas: 3,1,2	Isr: 3,1,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 30	Leader: 1	Replicas: 1,3,2	Isr: 1,3,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 31	Leader: 2	Replicas: 2,1,3	Isr: 1,3,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 32	Leader: 3	Replicas: 3,2,1	Isr: 3,1,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 33	Leader: 1	Replicas: 1,2,3	Isr: 1,3,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 34	Leader: 2	Replicas: 2,3,1	Isr: 3,1,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 35	Leader: 3	Replicas: 3,1,2	Isr: 3,1,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 36	Leader: 1	Replicas: 1,3,2	Isr: 1,3,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 37	Leader: 2	Replicas: 2,1,3	Isr: 1,3,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 38	Leader: 3	Replicas: 3,2,1	Isr: 3,1,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 39	Leader: 1	Replicas: 1,2,3	Isr: 1,3,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 40	Leader: 2	Replicas: 2,3,1	Isr: 3,1,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 41	Leader: 3	Replicas: 3,1,2	Isr: 3,1,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 42	Leader: 1	Replicas: 1,3,2	Isr: 1,3,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 43	Leader: 2	Replicas: 2,1,3	Isr: 1,3,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 44	Leader: 3	Replicas: 3,2,1	Isr: 3,1,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 45	Leader: 1	Replicas: 1,2,3	Isr: 1,3,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 46	Leader: 2	Replicas: 2,3,1	Isr: 3,1,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 47	Leader: 3	Replicas: 3,1,2	Isr: 3,1,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 48	Leader: 1	Replicas: 1,3,2	Isr: 1,3,2	Elr: N/A	LastKnownElr: N/A
+	Topic: __consumer_offsets	Partition: 49	Leader: 2	Replicas: 2,1,3	Isr: 1,3,2	Elr: N/A	LastKnownElr: N/A
+=== schema-registry
+200
+=== connect-group
+group=cdc-connect-cluster error=0 state=Stable protocol_type=connect
+member client_id=connect-1 host=/10.250.0.10
+member client_id=connect-3 host=/10.250.0.12
+member client_id=connect-2 host=/10.250.0.11
+=== connect-1-plugins
+[{"class":"io.debezium.connector.postgresql.PostgresConnector","type":"source","version":"3.7.1.Final"},{"class":"org.apache.kafka.connect.mirror.MirrorCheckpointConnector","type":"source","version":"7.9.11-ccs"},{"class":"org.apache.kafka.connect.mirror.MirrorHeartbeatConnector","type":"source","version":"7.9.11-ccs"},{"class":"org.apache.kafka.connect.mirror.MirrorSourceConnector","type":"source","version":"7.9.11-ccs"}]
+=== connect-2-plugins
+[{"class":"io.debezium.connector.postgresql.PostgresConnector","type":"source","version":"3.7.1.Final"},{"class":"org.apache.kafka.connect.mirror.MirrorCheckpointConnector","type":"source","version":"7.9.11-ccs"},{"class":"org.apache.kafka.connect.mirror.MirrorHeartbeatConnector","type":"source","version":"7.9.11-ccs"},{"class":"org.apache.kafka.connect.mirror.MirrorSourceConnector","type":"source","version":"7.9.11-ccs"}]
+=== connect-3-plugins
+[{"class":"io.debezium.connector.postgresql.PostgresConnector","type":"source","version":"3.7.1.Final"},{"class":"org.apache.kafka.connect.mirror.MirrorCheckpointConnector","type":"source","version":"7.9.11-ccs"},{"class":"org.apache.kafka.connect.mirror.MirrorHeartbeatConnector","type":"source","version":"7.9.11-ccs"},{"class":"org.apache.kafka.connect.mirror.MirrorSourceConnector","type":"source","version":"7.9.11-ccs"}]
+=== postgres-source
+identify_system=psql: error: could not translate host name "postgres-source" to address: Name does not resolve
+psql: error: could not translate host name "postgres-source" to address: Name does not resolve

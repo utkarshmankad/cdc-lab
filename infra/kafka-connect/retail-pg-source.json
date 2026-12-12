@@ -1,0 +1,30 @@
+{
+  "name": "retail-pg-source",
+  "config": {
+    "connector.class": "io.debezium.connector.postgresql.PostgresConnector",
+    "tasks.max": "1",
+    "plugin.name": "pgoutput",
+    "database.hostname": "postgres-source",
+    "database.port": "5432",
+    "database.dbname": "retail",
+    "database.user": "debezium_replicator",
+    "database.password": "${env:CDC_SOURCE_DB_PASSWORD}",
+    "topic.prefix": "cdc",
+    "slot.name": "debezium_retail_slot",
+    "publication.name": "cdc_retail_pub",
+    "publication.autocreate.mode": "disabled",
+    "table.include.list": "public.products,public.orders,public.order_items,public.price_changes,public.debezium_signal,public.cdc_heartbeat",
+    "snapshot.mode": "initial",
+    "snapshot.include.collection.list": "public.products,public.orders,public.order_items,public.price_changes,public.debezium_signal",
+    "signal.enabled.channels": "source",
+    "signal.data.collection": "public.debezium_signal",
+    "heartbeat.interval.ms": "15000",
+    "heartbeat.action.query": "UPDATE public.cdc_heartbeat SET ts = now(), seq = txid_current()",
+    "tombstones.on.delete": "false",
+    "schema.name.adjustment.mode": "avro",
+    "field.name.adjustment.mode": "avro",
+    "topic.creation.default.replication.factor": "3",
+    "topic.creation.default.partitions": "3",
+    "topic.creation.default.min.insync.replicas": "2"
+  }
+}
