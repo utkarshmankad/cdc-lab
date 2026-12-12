@@ -405,7 +405,9 @@ jobs:
         run: |
           ignore=()
           if [[ -f .trivyignore.yaml ]]; then ignore=(--ignorefile .trivyignore.yaml); fi
-          trivy fs --scanners vuln,license --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "${ignore[@]}" .
+          report="$RUNNER_TEMP/dependency-scan.json"
+          trivy fs --scanners vuln,license --severity HIGH,CRITICAL --ignore-unfixed --format json --output "$report" "${ignore[@]}" .
+          python3 -I scripts/ci/lib/dependency_policy.py "$report" config/dependency-license-exceptions.json
 
   phase-12-container:
     name: Phase 12 / Container build and image scan

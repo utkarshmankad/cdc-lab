@@ -1,0 +1,14 @@
+{
+  "exceptions": [
+    {
+      "packages": ["ch.qos.logback:logback-classic", "ch.qos.logback:logback-core"],
+      "version": "1.6.6",
+      "license": "LGPL-2.1-only",
+      "paths": ["pom.xml", "modules/common-observability/pom.xml"],
+      "approved_at": "2026-12-12",
+      "expired_at": "2027-03-11",
+      "statement": "Owner approved using Logback 1.6.6 under its alternative EPL-2.0 license. This filters only the optional LGPL finding, not any vulnerability or other dependency. Re-review on expiry or version change.",
+      "source": "https://logback.qos.ch/license.html"
+    }
+  ]
+}

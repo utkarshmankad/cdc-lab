@@ -84,7 +84,7 @@ M04 and M07 depend only on M03, so they may proceed in parallel. M10 needs both 
   - [x] After the first green run, create the `main` rulesets: `Phase 16 / CI gate` from GitHub Actions, Code Owner review, squash-only merges, linear history ([.github/ci-cd-rules.md §5.5](.github/ci-cd-rules.md)).
 
 ### M01 — Maven multi-module skeleton and `common-observability`
-- **Status:** PENDING
+- **Status:** IN_PROGRESS
 - **Depends on:** M00
 - **Branch:** `feat/m01-maven-common-observability`
 - **Sub-milestones:**
