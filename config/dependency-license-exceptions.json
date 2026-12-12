@@ -1,14 +1,35 @@
 {
   "exceptions": [
     {
-      "packages": ["ch.qos.logback:logback-classic", "ch.qos.logback:logback-core"],
+      "packages": [
+        "ch.qos.logback:logback-classic",
+        "ch.qos.logback:logback-core"
+      ],
       "version": "1.6.6",
       "license": "LGPL-2.1-only",
-      "paths": ["pom.xml", "modules/common-observability/pom.xml"],
+      "paths": [
+        "pom.xml",
+        "modules/common-observability/pom.xml",
+        "modules/cdc-sink/pom.xml"
+      ],
       "approved_at": "2026-12-12",
       "expired_at": "2027-03-11",
-      "statement": "Owner approved using Logback 1.6.6 under its alternative EPL-2.0 license. This filters only the optional LGPL finding, not any vulnerability or other dependency. Re-review on expiry or version change.",
+      "statement": "Owner approved using Logback 1.6.6 under its alternative EPL-2.0 license (M01, 2026-12-12); the owner extended the same exception to modules/cdc-sink/pom.xml, which inherits Logback through common-observability (M04, 2026-12-12). This filters only the optional LGPL finding, not any vulnerability or other dependency. Re-review on expiry or version change.",
       "source": "https://logback.qos.ch/license.html"
+    },
+    {
+      "packages": [
+        "jakarta.servlet:jakarta.servlet-api"
+      ],
+      "version": "6.0.0",
+      "license": "GPL-2.0-with-classpath-exception",
+      "paths": [
+        "infra/iceberg-rest/pom.xml"
+      ],
+      "approved_at": "2026-12-12",
+      "expired_at": "2027-03-12",
+      "statement": "Owner approved (M04) using the Jakarta Servlet API 6.0.0, a Jetty dependency of the separately run iceberg-rest catalog server image, under its EPL-2.0 alternative (the artifact is licensed EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0). This filters only the GPL-alternative license finding for this one artifact, version and manifest; vulnerabilities and every other dependency are still enforced. Re-review on expiry or version change.",
+      "source": "https://repo1.maven.org/maven2/jakarta/servlet/jakarta.servlet-api/6.0.0/jakarta.servlet-api-6.0.0.pom"
     }
   ]
 }

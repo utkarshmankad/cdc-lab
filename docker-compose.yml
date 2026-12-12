@@ -2,13 +2,17 @@
 #
 # M02 delivers the HA streaming layer: zookeeper-1..3, kafka-1..3 and schema-registry.
 # M03 adds the source database (postgres-source) and the Kafka Connect cluster (connect-1..3)
-# running Debezium. Later milestones add the remaining services; the memory budget and HA topology are
+# running Debezium. M04 adds the lakehouse storage tier: minio (+ the one-shot minio-bootstrap),
+# postgres-control-plane (Iceberg JDBC catalog database) and iceberg-rest. Later milestones add
+# the remaining services; the memory budget and HA topology are
 # checked in CI by scripts/ci/compose-budget.sh (Phase 3) against every profile.
 #
 # Rules kept here:
 #   * Every image is pinned by digest (Confluent Platform 7.9.11, the newest 7.x patch;
 #     7.x is the last line that supports ZooKeeper). connect-1..3 run the project image built from
-#     infra/kafka-connect/Dockerfile, whose base images are pinned by digest.
+#     infra/kafka-connect/Dockerfile, whose base images are pinned by digest; iceberg-rest runs
+#     the project image built from infra/iceberg-rest/Dockerfile. MinIO comes from Chainguard's
+#     maintained build (upstream MinIO OSS is archived; owner decision 2026-12-12, M04).
 #   * Credentials come from .env (cp .env.example .env; synthetic local values only).
 #   * mem_limit and JVM flags are exactly those of architecture.md section 7. Confluent
 #     images take heap flags in *_HEAP_OPTS and the remaining flags in *_JVM_PERFORMANCE_OPTS.
@@ -16,7 +20,8 @@
 #     transaction-state topics RF 3 / ISR 2 (specs.md section 3.2).
 #   * No port is published to the host. Operators and scripts reach the services on the
 #     cdc-net network (see scripts/ci/stack-health.sh).
-#   * Every service has a healthcheck, so `docker compose up -d --wait` is deterministic.
+#   * Every long-running service has a healthcheck, so `docker compose up -d --wait` is
+#     deterministic. The one-shot minio-bootstrap is gated by service_completed_successfully.
 #     No healthcheck starts a second JVM inside a memory-capped container.
 
 name: ${COMPOSE_PROJECT_NAME:-cdc-lab}
@@ -309,6 +314,129 @@ services:
       CONNECT_REST_ADVERTISED_HOST_NAME: "connect-3"
       CONNECT_CLIENT_ID: "connect-3"
 
+  postgres-control-plane:
+    image: postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
+    container_name: postgres-control-plane
+    hostname: postgres-control-plane
+    mem_limit: 256m
+    networks: [cdc-net]
+    # database.md section 4 and architecture.md section 7.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=64MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - max_connections=50
+      - -c
+      - password_encryption=scram-sha-256
+    environment:
+      POSTGRES_DB: "control_plane"
+      POSTGRES_USER: "postgres"
+      POSTGRES_PASSWORD: "${CDC_CONTROL_PLANE_ADMIN_PASSWORD:?set CDC_CONTROL_PLANE_ADMIN_PASSWORD in .env (cp .env.example .env)}"
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
+      ICEBERG_CATALOG_DB_PASSWORD: "${ICEBERG_CATALOG_DB_PASSWORD:?set ICEBERG_CATALOG_DB_PASSWORD in .env (cp .env.example .env)}"
+    volumes:
+      - ./infra/postgres-control-plane/01-databases.sh:/docker-entrypoint-initdb.d/01-databases.sh:ro
+      - postgres-control-plane-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "control_plane"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+      start_interval: 2s
+
+  minio:
+    image: cgr.dev/chainguard/minio@sha256:1d62b9f15204c202bb495aab15a1ab9e07b436cb14a9b31fc2934efe36166bfe
+    container_name: minio
+    hostname: minio
+    mem_limit: 256m
+    networks: [cdc-net]
+    command: ["server", "/data", "--address", ":9000", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: "${CDC_MINIO_ROOT_USER:?set CDC_MINIO_ROOT_USER in .env (cp .env.example .env)}"
+      MINIO_ROOT_PASSWORD: "${CDC_MINIO_ROOT_PASSWORD:?set CDC_MINIO_ROOT_PASSWORD in .env (cp .env.example .env)}"
+      # Keep the Go heap inside the container limit.
+      GOMEMLIMIT: "192MiB"
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      # Bash built-ins only (the image has neither curl nor grep): the readiness endpoint must
+      # answer 200.
+      test:
+        - CMD
+        - bash
+        - -c
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/9000
+          && printf 'GET /minio/health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3
+          && read -r status <&3 && [[ $$status == *' 200 '* ]]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+      start_interval: 2s
+
+  minio-bootstrap:
+    image: cgr.dev/chainguard/minio-client@sha256:f48b84840a72e5adb4b3ef050b6c6401a2cb8575af3e69bff6aac388a8e658c4
+    container_name: minio-bootstrap
+    # mc (Go) was OOM-killed at 64 MiB during `admin user add`; 96 MiB passed, 128 MiB leaves margin.
+    mem_limit: 128m
+    networks: [cdc-net]
+    restart: "no"
+    depends_on:
+      minio: {condition: service_healthy}
+    entrypoint: ["bash", "/opt/cdc-lab/bootstrap.sh"]
+    environment:
+      MINIO_ENDPOINT: "http://minio:9000"
+      MINIO_ROOT_USER: "${CDC_MINIO_ROOT_USER:?set CDC_MINIO_ROOT_USER in .env (cp .env.example .env)}"
+      MINIO_ROOT_PASSWORD: "${CDC_MINIO_ROOT_PASSWORD:?set CDC_MINIO_ROOT_PASSWORD in .env (cp .env.example .env)}"
+      MINIO_SINK_SECRET: "${CDC_MINIO_SINK_SECRET:?set CDC_MINIO_SINK_SECRET in .env (cp .env.example .env)}"
+      MINIO_READONLY_SECRET: "${CDC_MINIO_READONLY_SECRET:?set CDC_MINIO_READONLY_SECRET in .env (cp .env.example .env)}"
+      MINIO_CATALOG_SECRET: "${CDC_MINIO_CATALOG_SECRET:?set CDC_MINIO_CATALOG_SECRET in .env (cp .env.example .env)}"
+      MC_CONFIG_DIR: "/tmp/mc"
+      GOMEMLIMIT: "96MiB"
+    volumes:
+      - ./infra/minio/bootstrap.sh:/opt/cdc-lab/bootstrap.sh:ro
+
+  iceberg-rest:
+    image: cdc-lab/iceberg-rest:${CDC_IMAGE_TAG:-local}
+    build:
+      context: ./infra/iceberg-rest
+    container_name: iceberg-rest
+    hostname: iceberg-rest
+    mem_limit: 256m
+    networks: [cdc-net]
+    depends_on:
+      postgres-control-plane: {condition: service_healthy}
+      minio-bootstrap: {condition: service_completed_successfully}
+    environment:
+      JAVA_OPTS: "-Xms96m -Xmx160m -XX:MaxMetaspaceSize=64m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC"
+      # Iceberg JDBC catalog in database iceberg_catalog (security.md: iceberg_catalog_user).
+      CATALOG_CATALOG__IMPL: "org.apache.iceberg.jdbc.JdbcCatalog"
+      CATALOG_URI: "jdbc:postgresql://postgres-control-plane:5432/iceberg_catalog"
+      CATALOG_JDBC_USER: "iceberg_catalog_user"
+      CATALOG_JDBC_PASSWORD: "${ICEBERG_CATALOG_DB_PASSWORD:?set ICEBERG_CATALOG_DB_PASSWORD in .env (cp .env.example .env)}"
+      CATALOG_JDBC_SCHEMA__VERSION: "V1"
+      # Table metadata in MinIO under the warehouse prefix, written with the iceberg_rest_catalog account.
+      CATALOG_WAREHOUSE: "s3://cdc-lakehouse/warehouse"
+      CATALOG_IO__IMPL: "org.apache.iceberg.aws.s3.S3FileIO"
+      CATALOG_S3_ENDPOINT: "http://minio:9000"
+      CATALOG_S3_PATH__STYLE__ACCESS: "true"
+      CATALOG_S3_ACCESS__KEY__ID: "iceberg_rest_catalog"
+      CATALOG_S3_SECRET__ACCESS__KEY: "${CDC_MINIO_CATALOG_SECRET:?set CDC_MINIO_CATALOG_SECRET in .env (cp .env.example .env)}"
+      CATALOG_CLIENT_REGION: "us-east-1"
+      AWS_REGION: "us-east-1"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "-T", "5", "http://127.0.0.1:8181/v1/config"]
+      interval: 10s
+      timeout: 8s
+      retries: 12
+      start_period: 60s
+      start_interval: 2s
+
 networks:
   cdc-net:
     name: cdc-net
@@ -324,3 +452,5 @@ volumes:
   kafka-2-data:
   kafka-3-data:
   postgres-source-data:
+  postgres-control-plane-data:
+  minio-data:

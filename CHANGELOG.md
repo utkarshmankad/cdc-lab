@@ -130,3 +130,49 @@ Add the CDC source database, a hardened Kafka Connect image with Debezium, the t
 **Verification:** On Colima, `docker compose up -d --wait` brings all 11 services healthy in about 30 s with no OOM kills, and `stack-health.sh` passes all 7 checks. With the connector registered by hand, inserts into the 4 retail tables and the heartbeat arrive as Avro on `cdc.public.*` with registered subjects. After `docker kill connect-1`, the task runs on a surviving worker 13–22 s later (three runs) from its stored offset, and the post-failover changes arrive with no loss or duplicates. The image is built locally, runs as non-root and has digest-pinned bases; `trivy image` finds 0 fixable HIGH/CRITICAL issues. 100/100 CI-script Bats tests pass, as do shellcheck, actionlint, `py_compile`, the compose budget (4,352 MiB), `compose config`, the PII, forbidden-file and workflow guards, and gitleaks. Maven (JDK 21) Spotless, Checkstyle, `verify -Pintegration`, SpotBugs and the coverage gate pass; Java is unchanged. Remote Phase 16 must pass before the draft is marked ready.
 
 **PR:** [PR #8](https://github.com/utkarshmankad/cdc-lab/pull/8).
+
+## 2026-12-12 — M04 MinIO, Iceberg REST catalog and lakehouse tables
+
+Add the lakehouse storage tier: MinIO with least-privilege accounts, the Iceberg JDBC catalog database on `postgres-control-plane`, and an Iceberg 1.12.0 REST catalog image. Add the `cdc-sink` module's idempotent lakehouse bootstrap. The owner approved the decisions recorded in `docs/m04-iceberg-lakehouse.md`.
+
+| File | Change and reason |
+|---|---|
+| `docker-compose.yml` | Add `postgres-control-plane` (16.16, digest-pinned, 256 MiB), `minio` (Chainguard, digest-pinned, 256 MiB), one-shot `minio-bootstrap` (128 MiB) and `iceberg-rest` (project image, 256 MiB, architecture.md §7 JVM flags). Configure the JDBC catalog as `iceberg_catalog_user` and `S3FileIO` as `iceberg_rest_catalog`. Add healthchecks that start no JVM, and gate `iceberg-rest` on `service_completed_successfully`. |
+| `.env.example` | Add synthetic credentials: the control-plane superuser, `iceberg_catalog_user`, the MinIO root and the three MinIO service accounts. |
+| `infra/postgres-control-plane/01-databases.sh` | New. Creates the `iceberg_catalog` database owned by `iceberg_catalog_user` and isolates `control_plane`. |
+| `infra/minio/bootstrap.sh` | New. Idempotently creates the bucket `cdc-lakehouse` and the `cdc_sink_rw`, `iceberg_readonly` and `iceberg_rest_catalog` accounts with scoped policies. |
+| `infra/iceberg-rest/Dockerfile` | New. Builds Iceberg 1.12.0 `RESTCatalogServer` on a digest-pinned Temurin 21 JRE with checksum-verified jars and Alpine upgrades. Runs non-root, and keeps the server's credential-bearing start-up log at WARN. |
+| `infra/iceberg-rest/pom.xml` | New. The runtime classpath of the REST image: Iceberg, Jetty, pgjdbc, Jackson 2.22.3, and minimal Hadoop. |
+| `.trivyignore.yaml` | New. One owner-approved, time-boxed suppression (CVE-2026-102554 in `iceberg-bundled-guava-1.12.0.jar`, expiring 2027-03-12). |
+| `config/dependency-license-exceptions.json` | Extend the Logback exception to `modules/cdc-sink/pom.xml`. Add the Jakarta Servlet API 6.0.0 EPL-2.0 exception for `infra/iceberg-rest/pom.xml`. Both are owner-approved. |
+| `.github/workflows/ci.yml` | Phase 11 resolves `infra/*/pom.xml` with strict checksums before `trivy fs`, so the image's Maven tree is scanned from the cache instead of from Maven Central. No scan is narrowed. |
+| `.github/ci-cd-rules.md` | List the approved license exceptions, and document the Phase 4 check of trivy suppressions. |
+| `pom.xml` | Add the `modules/cdc-sink` module. |
+| `modules/cdc-sink/pom.xml` | New. Declares Iceberg, `common-observability` and Testcontainers dependencies, and the coverage-gate inputs. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/lakehouse/LakehouseTables.java` | New. The Bronze and Silver schemas, field IDs, partition specs and properties of database.md §3. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/lakehouse/TableDefinition.java` | New. An immutable table definition record. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/lakehouse/LakehouseBootstrap.java` | New. Idempotent create-or-verify with drift detection and race tolerance. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/lakehouse/LakehouseBootstrapMain.java` | New. The REST catalog command-line entry point, with validated configuration and exit codes. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/lakehouse/TableOutcome.java` | New. A sealed per-table outcome. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/lakehouse/BootstrapReport.java` | New. The run result. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/lakehouse/LakehouseLayoutException.java` | New. Lists every drift found. |
+| `modules/cdc-sink/src/main/resources/logback.xml` | New. INFO level through the shared `SanitizingLayout`. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/lakehouse/LakehouseTablesTest.java` | New. Schema and partition definition tests. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/lakehouse/LakehouseBootstrapTest.java` | New. Idempotency, evolution, drift and race tests on `InMemoryCatalog`. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/lakehouse/LakehouseBootstrapMainTest.java` | New. Exit codes and configuration tests. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/lakehouse/LakehouseBootstrapIT.java` | New. A Testcontainers run against the real storage tier, bootstrapped twice. |
+| `scripts/ci/tests/lakehouse_config.bats` | New. Pins the storage-tier, image, policy and suppression invariants. |
+| `docs/m04-iceberg-lakehouse.md` | New. Records the decisions, configuration, tests, acceptance evidence and three sanitized Tentative RCAs. |
+| `architecture.md` | Append the M04 change-log entry. |
+| `plan.md` | Tick the M04 items, then mark M04 done with its PR and verification summary. |
+| `CHANGELOG.md` | Record this inventory. |
+
+**Verification:**
+- **Compose:** on Colima, from empty volumes, all 15 services are up in about 30 s. `stack-health.sh` passes. The bootstrap creates 10 tables, and a second run verifies all 10 unchanged. DuckDB 2.0.1 `iceberg_scan`, run as `iceberg_readonly`, reads all 10 empty tables, and the REST attach lists 5 + 5. The MinIO account permissions and the catalog database isolation were verified live.
+- **Maven (JDK 21):** Spotless, Checkstyle and `verify -Pintegration` pass: 25 + 28 unit tests, plus 2 ITs including Testcontainers `LakehouseBootstrapIT`. SpotBugs/FindSecBugs at Low finds 0. The coverage gate passes; `cdc-sink` is at 97% lines and 93% branches.
+- **Images:** both images are built locally, run as non-root and use digest-pinned bases. Trivy reports 0 fixable HIGH/CRITICAL with the approved suppression; without it, only CVE-2026-102554.
+- **Phase 11, locally:** the `trivy fs` scan and the license policy pass.
+- **CI scripts and guards:** 106/106 Bats tests, shellcheck, actionlint, the workflow guard and the compose budget (5,248 MiB) pass.
+- **Not yet done:** remote Phase 16 must pass before the draft is marked ready.
+
+**PR:** [PR #9](https://github.com/utkarshmankad/cdc-lab/pull/9).

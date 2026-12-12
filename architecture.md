@@ -261,3 +261,16 @@ The Prometheus JMX exporter runs as an in-process `-javaagent` (no extra contain
 - **Impact:** a connector registered by hand streams the 4 retail tables and the heartbeat as Avro to `cdc.public.*`, with registered subjects. `docker kill connect-1` moves the task to a surviving worker in about 20 s with no loss. M07 replaces hand registration with the control-plane API. Evidence: [M03 record](docs/m03-source-connect.md).
 
 **PR:** [PR #8](https://github.com/utkarshmankad/cdc-lab/pull/8).
+
+### 2026-12-12 — M04 lakehouse storage tier and bootstrap (owner decisions)
+- **Decisions approved by the owner in the M04 run:**
+  1. The Postgres role of the Iceberg JDBC catalog is `iceberg_catalog_user`, as in security.md §4; `iceberg_rest_catalog` stays the MinIO account. The plan.md M04.1 wording was a typo.
+  2. **MinIO image source.** Upstream MinIO OSS is archived and its images can no longer be pulled anonymously (dl.min.io 410 Gone, the Docker Hub repository removed, quay.io requires auth). cdc-lab therefore uses Chainguard's maintained, CVE-patched builds `cgr.dev/chainguard/minio` and `minio-client`, pinned by digest. This supersedes "pinned by digest to the last published community image" in §2 and §7. The free tier publishes only `:latest`, so pins may need bumping when old digests expire.
+  3. **`iceberg-rest`** is a project image (`infra/iceberg-rest/Dockerfile`) running Apache Iceberg **1.12.0** `RESTCatalogServer` with `JdbcCatalog` on `postgres-control-plane/iceberg_catalog` and `S3FileIO`. It matches the sink's Iceberg BOM. The jars are resolved with strict Maven checksums onto a digest-pinned Temurin 21 JRE, and the server runs as non-root.
+  4. One time-boxed trivy suppression, for CVE-2026-102554, scoped to `iceberg-bundled-guava-1.12.0.jar`. That jar is Guava 33.7.1 relocated by the newest Iceberg release; the CVE needs Java deserialization of untrusted streams, which cdc-lab never does. The entry expires 2027-03-12.
+  5. License exceptions: the Logback EPL-2.0 selection is extended to `modules/cdc-sink/pom.xml`, and the Jakarta Servlet API 6.0.0 EPL-2.0 selection applies to `infra/iceberg-rest/pom.xml` only. Both are exact, version-scoped and expiring.
+- **Security findings fixed:** the upstream REST server logs `jdbc.password` and `s3.secret-access-key` at INFO on start-up. The image pins that logger at WARN, and an integration test asserts that no secret appears in the logs. Clients receive no vended object-store credentials.
+- **Layout:** `cdc-sink`'s `LakehouseTables` and `LakehouseBootstrap` create database.md §3 exactly: 10 format-v2 tables with explicit sequential field IDs, partition specs, identifier fields and merge-on-read Silver. The bootstrap is idempotent and verifies existing tables strictly, allowing additive columns and nothing else.
+- **Impact:** the configured total is 5,248 MiB across 15 services. Phase 11 now also resolves `infra/*/pom.xml` before scanning. Evidence and Tentative RCAs: [M04 record](docs/m04-iceberg-lakehouse.md).
+
+**PR:** [PR #9](https://github.com/utkarshmankad/cdc-lab/pull/9).
