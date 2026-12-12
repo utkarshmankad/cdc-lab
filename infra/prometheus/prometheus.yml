@@ -1,0 +1,109 @@
+# Prometheus configuration (plan.md M10.1, design.md sections 7 and 8).
+#
+# The instance label is the bare service name (kafka-1, connect-2, cdc-sink), which is what the
+# dashboards select on. Micrometer adds its own instance tag; Prometheus would keep it as
+# exported_instance, so it is dropped.
+global:
+  scrape_interval: 15s
+  scrape_timeout: 10s
+  evaluation_interval: 15s
+
+rule_files:
+  - cdc.rules.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
+scrape_configs:
+  # JMX exporter java agent (infra/jmx-exporter), port 9404.
+  - job_name: zookeeper
+    static_configs:
+      - targets: ["zookeeper-1:9404", "zookeeper-2:9404", "zookeeper-3:9404"]
+        labels: {application: zookeeper}
+    relabel_configs: &instance_is_host
+      - source_labels: [__address__]
+        regex: "([^:]+):\\d+"
+        target_label: instance
+
+  - job_name: kafka
+    static_configs:
+      - targets: ["kafka-1:9404", "kafka-2:9404", "kafka-3:9404"]
+        labels: {application: kafka}
+    relabel_configs: *instance_is_host
+
+  - job_name: kafka-connect
+    static_configs:
+      - targets: ["connect-1:9404", "connect-2:9404", "connect-3:9404"]
+        labels: {application: kafka-connect}
+    relabel_configs: *instance_is_host
+
+  - job_name: schema-registry
+    static_configs:
+      - targets: ["schema-registry:9404"]
+        labels: {application: schema-registry}
+    relabel_configs: *instance_is_host
+
+  # Micrometer.
+  - job_name: cdc-sink
+    static_configs:
+      - targets: ["cdc-sink:8080"]
+    relabel_configs: *instance_is_host
+    metric_relabel_configs: &drop_exported_instance
+      - action: labeldrop
+        regex: exported_instance
+
+  - job_name: control-plane-api
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["control-plane-api:8080"]
+    relabel_configs: *instance_is_host
+    metric_relabel_configs: *drop_exported_instance
+
+  # Exporters.
+  - job_name: postgres-exporter
+    static_configs:
+      - targets: ["postgres-exporter:9187"]
+    relabel_configs: *instance_is_host
+
+  - job_name: kafka-exporter
+    static_configs:
+      - targets: ["kafka-exporter:9308"]
+    relabel_configs: *instance_is_host
+
+  # MinIO needs a bearer token. minio-bootstrap creates it for the metrics-only account
+  # prometheus_metrics and leaves it in the volume mounted over secrets/.
+  - job_name: minio
+    metrics_path: /minio/v2/metrics/cluster
+    authorization:
+      credentials_file: secrets/minio-metrics-token
+    static_configs:
+      - targets: ["minio:9000"]
+    relabel_configs: *instance_is_host
+
+  - job_name: minio-bucket
+    metrics_path: /minio/v2/metrics/bucket
+    authorization:
+      credentials_file: secrets/minio-metrics-token
+    static_configs:
+      - targets: ["minio:9000"]
+    relabel_configs: *instance_is_host
+
+  # The observability stack itself.
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+    relabel_configs:
+      - target_label: instance
+        replacement: prometheus
+
+  - job_name: alertmanager
+    static_configs:
+      - targets: ["alertmanager:9093"]
+    relabel_configs: *instance_is_host
+
+  - job_name: grafana
+    static_configs:
+      - targets: ["grafana:3000"]
+    relabel_configs: *instance_is_host

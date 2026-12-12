@@ -32,6 +32,11 @@ final class ConnectClient {
     this.workers = List.of(workers.split(","));
   }
 
+  /** Host names of the configured workers, in failover order. */
+  List<String> workerHosts() {
+    return workers.stream().map(worker -> URI.create(worker).getHost()).distinct().toList();
+  }
+
   private static String path(String name) {
     if (!SourceValidation.identifier(name)) {
       throw failure();

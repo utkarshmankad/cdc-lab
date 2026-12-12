@@ -1,0 +1,157 @@
+# promtool unit tests of the alert rules: promtool test rules infra/prometheus/tests/cdc.test.yml
+# Run in Phase 4 by scripts/ci/tests/observability_config.bats.
+rule_files:
+  - ../cdc.rules.yml
+
+evaluation_interval: 15s
+
+tests:
+  - name: healthy pipeline raises nothing
+    interval: 15s
+    input_series:
+      - series: 'cdc_connect_connector_status{connector="retail-pg-source", instance="control-plane-api"}'
+        values: "1x80"
+      - series: 'cdc_connect_task_failed_count{connector="retail-pg-source", instance="control-plane-api"}'
+        values: "0x80"
+      - series: 'cdc_sink_heartbeat_last_source_ts_seconds{instance="cdc-sink"}'
+        values: "0+15x80"
+      - series: 'cdc_end_to_end_freshness_seconds_bucket{table="orders", le="1"}'
+        values: "0+9x80"
+      - series: 'cdc_end_to_end_freshness_seconds_bucket{table="orders", le="10"}'
+        values: "0+10x80"
+      - series: 'cdc_end_to_end_freshness_seconds_bucket{table="orders", le="+Inf"}'
+        values: "0+10x80"
+      - series: 'pg_replication_slot_wal_retained_bytes{slot_name="debezium_retail_slot"}'
+        values: "1073741824x80"
+    alert_rule_test:
+      - {eval_time: 20m, alertname: CdcConnectorDown, exp_alerts: []}
+      - {eval_time: 20m, alertname: CdcFreshnessP95Breach, exp_alerts: []}
+      - {eval_time: 20m, alertname: CdcWalRetentionHigh, exp_alerts: []}
+
+  - name: a paused connector fires after 1 minute and resolves
+    interval: 15s
+    input_series:
+      # RUNNING to 1m45s, PAUSED from 2m to 4m45s, RUNNING again.
+      - series: 'cdc_connect_connector_status{connector="retail-pg-source", instance="control-plane-api"}'
+        values: "1x7 0x11 1x12"
+    alert_rule_test:
+      - {eval_time: 2m45s, alertname: CdcConnectorDown, exp_alerts: []}
+      - eval_time: 3m
+        alertname: CdcConnectorDown
+        exp_alerts: &connector_down
+          - exp_labels: {severity: critical, connector: retail-pg-source}
+            exp_annotations:
+              summary: "Connector retail-pg-source is not RUNNING"
+              description: "The connector or one of its tasks has been paused, failed, unassigned or unknown for more than 1 minute. Changes stay in the source WAL until it runs again."
+              runbook: "debugging.md, Runbook A"
+      - {eval_time: 5m, alertname: CdcConnectorDown, exp_alerts: []}
+
+  - name: failover shorter than 1 minute stays silent
+    interval: 15s
+    input_series:
+      - series: 'cdc_connect_connector_status{connector="retail-pg-source"}'
+        values: "1x7 -1x2 1x12"
+    alert_rule_test:
+      - {eval_time: 2m30s, alertname: CdcConnectorDown, exp_alerts: []}
+      - {eval_time: 4m, alertname: CdcConnectorDown, exp_alerts: []}
+
+  - name: a failed task fires although the connector reports RUNNING
+    interval: 15s
+    input_series:
+      - series: 'cdc_connect_connector_status{connector="retail-pg-source"}'
+        values: "1x20"
+      - series: 'cdc_connect_task_failed_count{connector="retail-pg-source"}'
+        values: "1x20"
+    alert_rule_test:
+      - {eval_time: 2m, alertname: CdcConnectorDown, exp_alerts: *connector_down}
+
+  - name: one alert across a failure and the loss of the status metric
+    interval: 15s
+    input_series:
+      # The API goes away after 1m15s: the series ends with a staleness marker.
+      - series: 'cdc_connect_connector_status{connector="retail-pg-source"}'
+        values: "-1x5 stale"
+    alert_rule_test:
+      - {eval_time: 1m15s, alertname: CdcConnectorDown, exp_alerts: *connector_down}
+      - {eval_time: 1m45s, alertname: CdcConnectorDown, exp_alerts: *connector_down}
+      - {eval_time: 10m, alertname: CdcConnectorDown, exp_alerts: *connector_down}
+
+  - name: only the retail connector counts
+    interval: 15s
+    input_series:
+      - series: 'cdc_connect_connector_status{connector="retail-pg-source"}'
+        values: "1x20"
+      - series: 'cdc_connect_connector_status{connector="other"}'
+        values: "-1x20"
+    alert_rule_test:
+      - {eval_time: 4m, alertname: CdcConnectorDown, exp_alerts: []}
+
+  - name: slow but flowing pipeline breaches through the histogram
+    interval: 15s
+    input_series:
+      - series: 'cdc_sink_heartbeat_last_source_ts_seconds'
+        values: "0+15x80"
+      - series: 'cdc_end_to_end_freshness_seconds_bucket{le="300"}'
+        values: "0x80"
+      - series: 'cdc_end_to_end_freshness_seconds_bucket{le="600"}'
+        values: "0+10x80"
+      - series: 'cdc_end_to_end_freshness_seconds_bucket{le="+Inf"}'
+        values: "0+10x80"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: CdcFreshnessP95Breach
+        exp_alerts: &stale
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: "Silver is more than 5 minutes behind the source"
+              description: "The p95 end-to-end freshness or the age of the last heartbeat in Silver is above 300 s, or the sink has reported no heartbeat for 1 hour."
+              runbook: "debugging.md, Runbook D"
+
+  - name: heartbeats that stop fire after 300 s and resolve with the next one
+    interval: 15s
+    input_series:
+      # The last heartbeat is from t=60; a fresh one arrives at t=10m.
+      - series: 'cdc_sink_heartbeat_last_source_ts_seconds'
+        values: "60x39 600+15x40"
+    alert_rule_test:
+      - {eval_time: 6m, alertname: CdcFreshnessP95Breach, exp_alerts: []}
+      - {eval_time: 7m, alertname: CdcFreshnessP95Breach, exp_alerts: []}
+      - {eval_time: 7m15s, alertname: CdcFreshnessP95Breach, exp_alerts: *stale}
+      - {eval_time: 10m, alertname: CdcFreshnessP95Breach, exp_alerts: []}
+
+  - name: a stopped sink keeps the staleness alert
+    interval: 15s
+    input_series:
+      # The sink is scraped until 1m, then gone.
+      - series: 'cdc_sink_heartbeat_last_source_ts_seconds'
+        values: "0+15x4 stale"
+    alert_rule_test:
+      - {eval_time: 6m, alertname: CdcFreshnessP95Breach, exp_alerts: []}
+      - {eval_time: 8m, alertname: CdcFreshnessP95Breach, exp_alerts: *stale}
+      - {eval_time: 50m, alertname: CdcFreshnessP95Breach, exp_alerts: *stale}
+      - {eval_time: 90m, alertname: CdcFreshnessP95Breach, exp_alerts: *stale}
+
+  - name: a sink that never started fires
+    interval: 15s
+    input_series: []
+    alert_rule_test:
+      - {eval_time: 2m, alertname: CdcFreshnessP95Breach, exp_alerts: *stale}
+
+  - name: retained WAL above 1 GiB fires after 1 minute and resolves
+    interval: 15s
+    input_series:
+      - series: 'pg_replication_slot_wal_retained_bytes{slot_name="debezium_retail_slot"}'
+        values: "1073741824x3 1610612736x11 1048576x8"
+      - series: 'pg_replication_slot_wal_retained_bytes{slot_name="another_slot"}'
+        values: "9999999999x24"
+    alert_rule_test:
+      - {eval_time: 1m45s, alertname: CdcWalRetentionHigh, exp_alerts: []}
+      - eval_time: 2m
+        alertname: CdcWalRetentionHigh
+        exp_alerts:
+          - exp_labels: {severity: critical, slot_name: debezium_retail_slot}
+            exp_annotations:
+              summary: "Replication slot debezium_retail_slot retains 1.5GiB of WAL"
+              description: "The source keeps more than 1 GiB of WAL for the slot. Restore the consumer of the slot; never drop the slot to free the space."
+              runbook: "debugging.md, Runbook C"
+      - {eval_time: 4m, alertname: CdcWalRetentionHigh, exp_alerts: []}

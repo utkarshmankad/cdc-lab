@@ -27,7 +27,7 @@
 - **POC Limitation — Client Authentication:** `mock-oauth2-server` does not verify client secrets; the `cdc-reader` / `cdc-operator` / `cdc-admin` profiles are realized by per-client token callbacks in `infra/oauth2-server/config.json` that set `scope`, `roles`, `aud`, and the 900s TTL. Anyone who can reach port 8085 can therefore mint any profile's token. RBAC is enforced on the **API side** and is real; client authentication is not. The Production Hardening Baseline (external OIDC IdP) closes this gap.
 
 ### 2.2 Alertmanager Webhook (`/api/v1/alerts/webhook`)
-- Protected by **both** internal `cdc-net` Docker network isolation and a **static shared secret**: Alertmanager's native `webhook_config.http_config.authorization` (`type: WebhookSecret`, `credentials_file` mounted from `.env`-generated config) sends `Authorization: WebhookSecret <secret>`, verified with constant-time comparison. Alertmanager cannot sign request bodies, so HMAC is not used. The custom `WebhookSecret` scheme (not `Bearer`) keeps Spring's bearer-token resolver from treating it as a JWT, and the endpoint is served by a separate `SecurityFilterChain` without the OAuth2 resource server.
+- Protected by **both** internal `cdc-net` Docker network isolation and a **static shared secret**: Alertmanager's native `webhook_config.http_config.authorization` (`type: WebhookSecret`, `credentials_file` mounted as a Compose secret from `.env`) sends `Authorization: WebhookSecret <secret>`, verified with constant-time comparison. Alertmanager cannot sign request bodies, so HMAC is not used. The custom `WebhookSecret` scheme (not `Bearer`) keeps Spring's bearer-token resolver from treating it as a JWT, and the endpoint is served by a separate `SecurityFilterChain` without the OAuth2 resource server.
 - This is the single documented exception to JWT validation and `Idempotency-Key` ([AGENTS.md §3.3](AGENTS.md)). Replays are deduplicated on SHA-256 of `groupKey` + `status` + each alert's `fingerprint` and `startsAt` (`alert_events.dedup_hash`, unique).
 
 ---
@@ -49,6 +49,11 @@ Access to the Control-Plane API is partitioned across three distinct OAuth2 clie
 - `/actuator/health`, `/actuator/prometheus`, `/v3/api-docs/**`, `/swagger-ui/**` → unauthenticated read-only endpoints (health, Prometheus scrape, API docs)
 - `POST /api/v1/alerts/webhook` → shared secret only (§2.2)
 
+### Observability Interfaces
+- Grafana (`127.0.0.1:3000`) requires the `admin` login from `.env`; sign-up and anonymous access are off.
+- Kafka UI (`127.0.0.1:8082`, profile `ui`) requires the `admin` login from `.env` and runs read-only: it cannot produce, delete, or change topics, offsets, schemas or connectors. Its login shows every topic payload, so the synthetic-data rule of §6.1 applies.
+- Prometheus (`127.0.0.1:9090`) and Alertmanager (`127.0.0.1:9093`) have no authentication. They are published on loopback only. The Production Hardening Baseline puts them behind TLS and authentication.
+
 ---
 
 ## 4. Least-Privilege Infrastructure Service Accounts
@@ -68,6 +73,7 @@ No application service connects as PostgreSQL `SUPERUSER` or MinIO root administ
 | `minio` | `cdc_sink_rw` | `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:ListBucket` on `cdc-lakehouse` bucket | No bucket creation/deletion or IAM admin actions |
 | `minio` | `iceberg_readonly` | `s3:GetObject`, `s3:ListBucket` on `cdc-lakehouse` (used by DuckDB verification) | Zero write/delete permissions |
 | `minio` | `iceberg_rest_catalog` | `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:ListBucket` on `cdc-lakehouse/warehouse/*` (used by `iceberg-rest` to write table metadata, including `UpdateSchema` commits from `traffic-generator schema-evolve`) | No bucket creation/deletion or IAM admin actions |
+| `minio` | `prometheus_metrics` | `admin:Prometheus`: read the metrics endpoints. `minio-bootstrap` derives its bearer token and shares it with Prometheus through a volume | No object access, no IAM admin actions |
 | `kafka` | `control-plane-api` consumer | Read `cdc.dlq` only (consumer group `control-plane-dlq-indexer`) | No produce; no access to data topics (enforced by ACLs in the Production Hardening Baseline) |
 | Kafka Connect | DB password | Supplied to workers as env var `CDC_SOURCE_DB_PASSWORD` and referenced in connector config as `${env:CDC_SOURCE_DB_PASSWORD}` (`EnvVarConfigProvider`) | Never in `control_plane` DB, audit rows, API responses, or Connect REST output |
 

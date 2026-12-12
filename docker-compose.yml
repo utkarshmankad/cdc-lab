@@ -4,8 +4,10 @@
 # M03 adds the source database (postgres-source) and the Kafka Connect cluster (connect-1..3)
 # running Debezium. M04 adds the lakehouse storage tier: minio (+ the one-shot minio-bootstrap),
 # postgres-control-plane (Iceberg JDBC catalog database) and iceberg-rest. M05 adds cdc-sink
-# (Kafka to Iceberg Bronze). Later milestones add the remaining services; the memory budget and HA
-# topology are checked in CI by scripts/ci/compose-budget.sh (Phase 3) against every profile.
+# (Kafka to Iceberg Bronze). M07 adds control-plane-api and oauth2-server. M10 adds prometheus,
+# alertmanager, grafana, postgres-exporter and kafka-exporter, which completes the 22 core
+# containers. The memory budget and HA topology are checked in CI by scripts/ci/compose-budget.sh
+# (Phase 3) against every profile. The profile "ui" adds kafka-ui on demand.
 #
 # Rules kept here:
 #   * Every image is pinned by digest (Confluent Platform 7.9.11, the newest 7.x patch;
@@ -19,8 +21,9 @@
 #     images take heap flags in *_HEAP_OPTS and the remaining flags in *_JVM_PERFORMANCE_OPTS.
 #   * Kafka safety: RF 3, min.insync.replicas 2, unclean leader election off; offsets and
 #     transaction-state topics RF 3 / ISR 2 (specs.md section 3.2).
-#   * Only the API and test issuer publish loopback ports. Operators and scripts reach the services on the
-#     cdc-net network (see scripts/ci/stack-health.sh).
+#   * Only the API, the test issuer, Grafana, Prometheus, Alertmanager and kafka-ui publish ports,
+#     all on loopback. Prometheus and Alertmanager have no login. Operators and scripts reach the other
+#     services on the cdc-net network (see scripts/ci/stack-health.sh).
 #   * Every long-running service has a healthcheck, so `docker compose up -d --wait` is
 #     deterministic. The one-shot minio-bootstrap is gated by service_completed_successfully.
 #     No healthcheck starts a second JVM inside a memory-capped container.
@@ -48,7 +51,8 @@ x-zookeeper-env: &zookeeper-env
   ZOOKEEPER_ADMIN_ENABLE_SERVER: "false"
   KAFKA_HEAP_OPTS: "-Xms96m -Xmx128m"
   KAFKA_JVM_PERFORMANCE_OPTS: "-XX:MaxMetaspaceSize=32m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC"
-  KAFKA_OPTS: "-Dzookeeper.4lw.commands.whitelist=srvr,ruok,mntr"
+  # JMX exporter agent for Prometheus (port 9404), shipped in every Confluent image.
+  KAFKA_OPTS: "-Dzookeeper.4lw.commands.whitelist=srvr,ruok,mntr -javaagent:/usr/share/java/cp-base-new/jmx_prometheus_javaagent-0.20.0.jar=9404:/opt/cdc-lab/jmx-exporter.yml"
 
 x-kafka: &kafka
   image: confluentinc/cp-kafka:7.9.11@sha256:f7a89f291c0e151783240d3a87f1469b0cdbffd32a18330d5a0ecd3efb120305
@@ -79,6 +83,7 @@ x-kafka-env: &kafka-env
   KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "2"
   KAFKA_HEAP_OPTS: "-Xms256m -Xmx320m"
   KAFKA_JVM_PERFORMANCE_OPTS: "-XX:MaxMetaspaceSize=64m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC"
+  KAFKA_OPTS: "-javaagent:/usr/share/java/cp-base-new/jmx_prometheus_javaagent-0.20.0.jar=9404:/opt/cdc-lab/jmx-exporter.yml"
 
 x-connect: &connect
   image: cdc-lab/kafka-connect:${CDC_IMAGE_TAG:-local}
@@ -92,6 +97,8 @@ x-connect: &connect
     kafka-3: {condition: service_healthy}
     schema-registry: {condition: service_healthy}
     postgres-source: {condition: service_healthy}
+  volumes:
+    - ./infra/jmx-exporter/kafka-connect.yml:/opt/cdc-lab/jmx-exporter.yml:ro
   healthcheck:
     # Kafka 3.9 (KIP-1017): /health returns 200 only once the worker has joined the group and
     # read the config topic. curl only; no second JVM.
@@ -137,6 +144,7 @@ x-connect-env: &connect-env
   CDC_SOURCE_DB_PASSWORD: "${CDC_SOURCE_DB_PASSWORD:?set CDC_SOURCE_DB_PASSWORD in .env (cp .env.example .env)}"
   KAFKA_HEAP_OPTS: "-Xms256m -Xmx304m"
   KAFKA_JVM_PERFORMANCE_OPTS: "-XX:MaxMetaspaceSize=96m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC"
+  KAFKA_OPTS: "-javaagent:/usr/share/java/cp-base-new/jmx_prometheus_javaagent-0.20.0.jar=9404:/opt/cdc-lab/jmx-exporter.yml"
 
 services:
   oauth2-server:
@@ -186,6 +194,7 @@ services:
       ZOOKEEPER_SERVER_ID: "1"
     volumes:
       - ./infra/zookeeper/zk-ready.sh:/opt/cdc-lab/zk-ready.sh:ro
+      - ./infra/jmx-exporter/zookeeper.yml:/opt/cdc-lab/jmx-exporter.yml:ro
       - zookeeper-1-data:/var/lib/zookeeper/data
       - zookeeper-1-log:/var/lib/zookeeper/log
 
@@ -198,6 +207,7 @@ services:
       ZOOKEEPER_SERVER_ID: "2"
     volumes:
       - ./infra/zookeeper/zk-ready.sh:/opt/cdc-lab/zk-ready.sh:ro
+      - ./infra/jmx-exporter/zookeeper.yml:/opt/cdc-lab/jmx-exporter.yml:ro
       - zookeeper-2-data:/var/lib/zookeeper/data
       - zookeeper-2-log:/var/lib/zookeeper/log
 
@@ -210,6 +220,7 @@ services:
       ZOOKEEPER_SERVER_ID: "3"
     volumes:
       - ./infra/zookeeper/zk-ready.sh:/opt/cdc-lab/zk-ready.sh:ro
+      - ./infra/jmx-exporter/zookeeper.yml:/opt/cdc-lab/jmx-exporter.yml:ro
       - zookeeper-3-data:/var/lib/zookeeper/data
       - zookeeper-3-log:/var/lib/zookeeper/log
 
@@ -223,6 +234,7 @@ services:
       KAFKA_ADVERTISED_LISTENERS: "INTERNAL://kafka-1:9092"
     volumes:
       - ./infra/kafka/broker-ready.sh:/opt/cdc-lab/broker-ready.sh:ro
+      - ./infra/jmx-exporter/kafka.yml:/opt/cdc-lab/jmx-exporter.yml:ro
       - kafka-1-data:/var/lib/kafka/data
 
   kafka-2:
@@ -235,6 +247,7 @@ services:
       KAFKA_ADVERTISED_LISTENERS: "INTERNAL://kafka-2:9092"
     volumes:
       - ./infra/kafka/broker-ready.sh:/opt/cdc-lab/broker-ready.sh:ro
+      - ./infra/jmx-exporter/kafka.yml:/opt/cdc-lab/jmx-exporter.yml:ro
       - kafka-2-data:/var/lib/kafka/data
 
   kafka-3:
@@ -247,6 +260,7 @@ services:
       KAFKA_ADVERTISED_LISTENERS: "INTERNAL://kafka-3:9092"
     volumes:
       - ./infra/kafka/broker-ready.sh:/opt/cdc-lab/broker-ready.sh:ro
+      - ./infra/jmx-exporter/kafka.yml:/opt/cdc-lab/jmx-exporter.yml:ro
       - kafka-3-data:/var/lib/kafka/data
 
   schema-registry:
@@ -267,6 +281,9 @@ services:
       SCHEMA_REGISTRY_SCHEMA_COMPATIBILITY_LEVEL: "backward"
       SCHEMA_REGISTRY_HEAP_OPTS: "-Xms128m -Xmx192m"
       SCHEMA_REGISTRY_JVM_PERFORMANCE_OPTS: "-XX:MaxMetaspaceSize=64m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC"
+      SCHEMA_REGISTRY_OPTS: "-javaagent:/usr/share/java/cp-base-new/jmx_prometheus_javaagent-0.20.0.jar=9404:/opt/cdc-lab/jmx-exporter.yml"
+    volumes:
+      - ./infra/jmx-exporter/schema-registry.yml:/opt/cdc-lab/jmx-exporter.yml:ro
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:8081/subjects"]
       interval: 10s
@@ -438,10 +455,15 @@ services:
       MINIO_SINK_SECRET: "${CDC_MINIO_SINK_SECRET:?set CDC_MINIO_SINK_SECRET in .env (cp .env.example .env)}"
       MINIO_READONLY_SECRET: "${CDC_MINIO_READONLY_SECRET:?set CDC_MINIO_READONLY_SECRET in .env (cp .env.example .env)}"
       MINIO_CATALOG_SECRET: "${CDC_MINIO_CATALOG_SECRET:?set CDC_MINIO_CATALOG_SECRET in .env (cp .env.example .env)}"
+      MINIO_METRICS_SECRET: "${CDC_MINIO_METRICS_SECRET:?set CDC_MINIO_METRICS_SECRET in .env (cp .env.example .env)}"
+      MINIO_METRICS_TOKEN_DIR: "/home/nonroot"
       MC_CONFIG_DIR: "/tmp/mc"
       GOMEMLIMIT: "96MiB"
     volumes:
       - ./infra/minio/bootstrap.sh:/opt/cdc-lab/bootstrap.sh:ro
+      # Prometheus reads the metrics token from this volume. A new volume takes the owner of the
+      # directory it is mounted on, and this one belongs to the image's non-root user.
+      - prometheus-secrets:/home/nonroot
 
   iceberg-rest:
     image: cdc-lab/iceberg-rest:${CDC_IMAGE_TAG:-local}
@@ -518,6 +540,197 @@ services:
       start_period: 60s
       start_interval: 2s
 
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.21.1@sha256:3b8e05a84282cd1199ad2fb6c66f362738bf4c68c1547d8f4226a34a7dd6d8d7
+    container_name: postgres-exporter
+    hostname: postgres-exporter
+    mem_limit: 96m
+    networks: [cdc-net]
+    restart: unless-stopped
+    depends_on:
+      postgres-source: {condition: service_healthy}
+    environment:
+      # Role postgres_exporter: pg_monitor only, no table data (security.md section 4).
+      DATA_SOURCE_URI: "postgres-source:5432/retail?sslmode=disable"
+      DATA_SOURCE_USER: "postgres_exporter"
+      DATA_SOURCE_PASS: "${CDC_PG_EXPORTER_PASSWORD:?set CDC_PG_EXPORTER_PASSWORD in .env (cp .env.example .env)}"
+      PG_EXPORTER_EXTEND_QUERY_PATH: "/etc/postgres-exporter/queries.yaml"
+      GOMEMLIMIT: "72MiB"
+    volumes:
+      - ./infra/postgres-exporter/queries.yaml:/etc/postgres-exporter/queries.yaml:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "-T", "5", "http://127.0.0.1:9187/"]
+      interval: 10s
+      timeout: 8s
+      retries: 12
+      start_period: 20s
+      start_interval: 2s
+
+  kafka-exporter:
+    image: danielqsj/kafka-exporter:v1.12.0@sha256:c3e9a1ee6bdaea3f912e59d6faf2acde71264fa6182823bdd4626dd67fbc3451
+    container_name: kafka-exporter
+    hostname: kafka-exporter
+    mem_limit: 96m
+    networks: [cdc-net]
+    restart: unless-stopped
+    depends_on:
+      kafka-1: {condition: service_healthy}
+      kafka-2: {condition: service_healthy}
+      kafka-3: {condition: service_healthy}
+    command:
+      - --kafka.server=kafka-1:9092
+      - --kafka.server=kafka-2:9092
+      - --kafka.server=kafka-3:9092
+      - --kafka.version=3.9.0
+      - --topic.exclude=^__
+    environment:
+      GOMEMLIMIT: "72MiB"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "-T", "5", "http://127.0.0.1:9308/"]
+      interval: 10s
+      timeout: 8s
+      retries: 12
+      start_period: 20s
+      start_interval: 2s
+
+  prometheus:
+    image: prom/prometheus:v3.13.7@sha256:51c6c8c4b7866c76507995b1a16559e32ea8e96a75f77aba60d681ff40a973b9
+    container_name: prometheus
+    hostname: prometheus
+    mem_limit: 384m
+    networks: [cdc-net]
+    ports: ["127.0.0.1:9090:9090"]
+    restart: unless-stopped
+    depends_on:
+      minio-bootstrap: {condition: service_completed_successfully}
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=24h
+      - --storage.tsdb.retention.size=1GB
+    environment:
+      GOMEMLIMIT: "320MiB"
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infra/prometheus/cdc.rules.yml:/etc/prometheus/cdc.rules.yml:ro
+      - prometheus-secrets:/etc/prometheus/secrets:ro
+      - prometheus-data:/prometheus
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "-T", "5", "http://127.0.0.1:9090/-/ready"]
+      interval: 10s
+      timeout: 8s
+      retries: 12
+      start_period: 30s
+      start_interval: 2s
+
+  alertmanager:
+    image: prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
+    container_name: alertmanager
+    hostname: alertmanager
+    mem_limit: 128m
+    networks: [cdc-net]
+    ports: ["127.0.0.1:9093:9093"]
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+      # One instance: no gossip port.
+      - --cluster.listen-address=
+    environment:
+      GOMEMLIMIT: "96MiB"
+    secrets: [alertmanager_webhook_secret]
+    volumes:
+      - ./infra/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager-data:/alertmanager
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "-T", "5", "http://127.0.0.1:9093/-/ready"]
+      interval: 10s
+      timeout: 8s
+      retries: 12
+      start_period: 20s
+      start_interval: 2s
+
+  grafana:
+    image: grafana/grafana:12.4.17@sha256:dd99fc996790aa7d70afa503d81df867f5be799277f5b63386a3e94b6f17181b
+    container_name: grafana
+    hostname: grafana
+    mem_limit: 256m
+    networks: [cdc-net]
+    ports: ["127.0.0.1:3000:3000"]
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: "admin"
+      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env (cp .env.example .env)}"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: "/etc/grafana/dashboards/cdc-pipeline-overview.json"
+      # No calls to the internet: no telemetry, update checks, news, avatars or plug-in downloads.
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_SECURITY_DISABLE_GRAVATAR: "true"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GOMEMLIMIT: "208MiB"
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "--max-time", "5", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 8s
+      retries: 12
+      start_period: 60s
+      start_interval: 3s
+
+  # On demand: docker compose --profile ui up -d kafka-ui
+  # Topics, messages (Avro decoded), consumer lag, schemas and connectors in the browser. Read-only:
+  # every change goes through the control-plane API, which authorizes and audits it.
+  kafka-ui:
+    image: kafbat/kafka-ui:v1.5.1@sha256:c0585fdfed6a9b8adedc3b0965113d4a84f292d61e58a2c7dcc603394defb7d1
+    container_name: kafka-ui
+    hostname: kafka-ui
+    profiles: [ui]
+    mem_limit: 512m
+    networks: [cdc-net]
+    ports: ["127.0.0.1:8082:8080"]
+    restart: unless-stopped
+    depends_on:
+      kafka-1: {condition: service_healthy}
+      kafka-2: {condition: service_healthy}
+      kafka-3: {condition: service_healthy}
+      schema-registry: {condition: service_healthy}
+    environment:
+      # Parallel message searches were OOM-killed at 384 MiB with unbounded direct buffers.
+      JAVA_OPTS: "-Xms96m -Xmx192m -XX:MaxMetaspaceSize=128m -XX:MaxDirectMemorySize=64m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC"
+      AUTH_TYPE: "LOGIN_FORM"
+      SPRING_SECURITY_USER_NAME: "admin"
+      SPRING_SECURITY_USER_PASSWORD: "${KAFKA_UI_PASSWORD:?set KAFKA_UI_PASSWORD in .env (cp .env.example .env)}"
+      DYNAMIC_CONFIG_ENABLED: "false"
+      # No call to GitHub for release news.
+      GITHUB_RELEASE_INFO_ENABLED: "false"
+      KAFKA_CLUSTERS_0_NAME: "cdc-lab"
+      KAFKA_CLUSTERS_0_READONLY: "true"
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: "kafka-1:9092,kafka-2:9092,kafka-3:9092"
+      KAFKA_CLUSTERS_0_SCHEMAREGISTRY: "http://schema-registry:8081"
+      # Decode Avro by default; topics without a schema fall back to text.
+      KAFKA_CLUSTERS_0_DEFAULTKEYSERDE: "SchemaRegistry"
+      KAFKA_CLUSTERS_0_DEFAULTVALUESERDE: "SchemaRegistry"
+      KAFKA_CLUSTERS_0_KAFKACONNECT_0_NAME: "cdc-connect-cluster"
+      KAFKA_CLUSTERS_0_KAFKACONNECT_0_ADDRESS: "http://connect-1:8083,http://connect-2:8083,http://connect-3:8083"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "-T", "5", "http://127.0.0.1:8080/actuator/health"]
+      interval: 10s
+      timeout: 8s
+      retries: 12
+      start_period: 60s
+      start_interval: 3s
+
+secrets:
+  # Compose copies the value from .env into /run/secrets of the services that list it.
+  alertmanager_webhook_secret:
+    environment: ALERTMANAGER_WEBHOOK_SECRET
+
 networks:
   cdc-net:
     name: cdc-net
@@ -535,3 +748,7 @@ volumes:
   postgres-source-data:
   postgres-control-plane-data:
   minio-data:
+  prometheus-secrets:
+  prometheus-data:
+  alertmanager-data:
+  grafana-data:

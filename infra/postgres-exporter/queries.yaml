@@ -1,0 +1,12 @@
+# Retained WAL per replication slot (design.md section 8): pg_replication_slot_wal_retained_bytes.
+# Every slot of the instance is listed; none exists before the first source is registered.
+pg_replication_slot:
+  query: "SELECT slot_name, pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)::bigint AS wal_retained_bytes FROM pg_replication_slots WHERE restart_lsn IS NOT NULL"
+  master: true
+  metrics:
+    - slot_name:
+        usage: "LABEL"
+        description: "Name of the replication slot"
+    - wal_retained_bytes:
+        usage: "GAUGE"
+        description: "WAL the server keeps for the slot, in bytes"

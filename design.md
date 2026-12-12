@@ -39,30 +39,30 @@ All dashboards are provisioned automatically as code via Grafana provisioning (`
 #### Row 1 — Top-Level SLO & Alert Status (`y=0, h=4`)
 | Panel | Type | Metric / PromQL | Thresholds & Display |
 |---|---|---|---|
-| **Connector Health** | Stat | `min(cdc_connect_connector_status{connector="$connector"})` (`1=RUNNING, 0=PAUSED, -1=FAILED/DOWN`) | Value mappings: `1 → RUNNING (Green)`, `0 → PAUSED (Blue)`, `-1 → DOWN/FAILED (Red)` |
+| **Connector Health** | Stat | `min(cdc_connect_connector_status{connector="$connector"})` (`1=RUNNING, 0=PAUSED, -1=FAILED/DOWN`, connector and tasks together, §8) | Value mappings: `1 → RUNNING (Green)`, `0 → PAUSED (Blue)`, `-1 → DOWN/FAILED (Red)` |
 | **Active Connect Workers** | Stat | `count(up{job="kafka-connect"} == 1)` | `3 → Green`, `2 → Amber (Degraded)`, `<=1 → Red` |
 | **p95 End-to-End Freshness** | Stat + Sparkline | `histogram_quantile(0.95, sum(rate(cdc_end_to_end_freshness_seconds_bucket[1m])) by (le))` | Unit: `s`; Green `< 60s`, Amber `60s–300s`, Red `>= 300s` (5-min SLO breach) |
 | **Retained WAL (Source Slot)** | Stat + Sparkline | `pg_replication_slot_wal_retained_bytes{slot_name="debezium_retail_slot"}` | Unit: `bytes (IEC)`; Green `< 512 MiB`, Amber `512 MiB–1 GiB`, Red `>= 1 GiB` |
-| **Total Consumer Lag** | Stat | `sum(kafka_consumergroup_lag{consumergroup="cdc-sink"})` | Unit: `records`; Green `< 1,000`, Amber `1,000–10,000`, Red `> 10,000` |
+| **Total Consumer Lag** | Stat | `sum(clamp_min(kafka_consumergroup_lag{consumergroup="cdc-sink"}, 0))` (the exporter reports `-1` for a partition without a committed offset) | Unit: `records`; Green `< 1,000`, Amber `1,000–10,000`, Red `> 10,000` |
 | **DLQ Records Total** | Stat | `sum(cdc_sink_dlq_records_total)` | Unit: `short`; Green `0`, Red `>= 1` |
 
 #### Row 2 — Freshness & Throughput (`y=4, h=8`)
 | Panel | Type | Metric / PromQL | Visual Details |
 |---|---|---|---|
-| **End-to-End Freshness Percentiles (`p50`, `p95`, `p99`) & Heartbeat Lag** | Time Series (`w=12`) | `histogram_quantile(0.50/0.95/0.99, sum(rate(cdc_end_to_end_freshness_seconds_bucket[1m])) by (le))` and heartbeat staleness `time() - max(last_over_time(cdc_sink_heartbeat_last_source_ts_seconds[1h]))` (keeps rising when no events flow, where the histogram has no data) | Logarithmic/linear toggle; red dashed threshold line at `300s` (5 min); experiment annotations overlaid. |
+| **End-to-End Freshness Percentiles & Heartbeat Lag** (`p50`, `p95`, `p99`) | Time Series (`w=12`) | `histogram_quantile(0.50/0.95/0.99, sum(rate(cdc_end_to_end_freshness_seconds_bucket[1m])) by (le))` and heartbeat staleness `time() - max(last_over_time(cdc_sink_heartbeat_last_source_ts_seconds[1h]))` (keeps rising when no events flow, where the histogram has no data) | Logarithmic/linear toggle; red dashed threshold line at `300s` (5 min); experiment annotations overlaid. |
 | **CDC Event Throughput by Table & Op** | Stacked Bar / Time Series (`w=12`) | `sum by (table, op) (rate(cdc_sink_events_processed_total{table=~"$table"}[1m]))` | Breaks out `c` (create), `u` (update), `d` (soft-delete), `r` (incremental snapshot read) across retail tables + `cdc_heartbeat`. |
 
 #### Row 3 — WAL Retention, Lag & Alert Timeline (`y=12, h=8`)
 | Panel | Type | Metric / PromQL | Visual Details |
 |---|---|---|---|
-| **Source Replication Slot WAL Retention** | Time Series (`w=12`) | `pg_replication_slot_wal_retained_bytes` and `rate(pg_stat_bgwriter_buffers_alloc[1m])` | Red threshold line at `1,073,741,824` bytes (`1 GiB`). Shows WAL buildup during Connector Outage and drain after recovery. |
-| **Kafka Consumer Lag by Topic & Partition** | Time Series (`w=12`) | `sum by (topic, partition) (kafka_consumergroup_lag{consumergroup="cdc-sink"})` | Shows lag spike during Sink Outage or Worker Crash and linear drain post-recovery. |
+| **Source Replication Slot WAL Retention** | Time Series (`w=12`) | `pg_replication_slot_wal_retained_bytes` and `rate(pg_stat_bgwriter_buffers_alloc_total[1m])` | Red threshold line at `1,073,741,824` bytes (`1 GiB`). Shows WAL buildup during Connector Outage and drain after recovery. |
+| **Kafka Consumer Lag by Topic & Partition** | Time Series (`w=12`) | `sum by (topic, partition) (clamp_min(kafka_consumergroup_lag{consumergroup="cdc-sink"}, 0))` | Shows lag spike during Sink Outage or Worker Crash and linear drain post-recovery. |
 
 #### Row 4 — Iceberg Silver LSN Guard & Firing Alerts (`y=20, h=8`)
 | Panel | Type | Metric / PromQL | Visual Details |
 |---|---|---|---|
 | **Silver LSN Guard Outcomes (Idempotency & Snapshot Safety)** | Time Series (`w=12`) | `sum by (outcome) (rate(cdc_sink_silver_apply_total[1m]))` where `outcome ∈ {upserted, soft_deleted, skipped_duplicate_lsn, skipped_snapshot_behind_live, dlq_routed}` | Explicitly proves during Experiment #4 (Incremental Snapshot + Live Writes) that stale `op='r'` reads are `skipped_snapshot_behind_live` rather than overwriting live writes (Decision D16 in [architecture.md §4.2](architecture.md): only `r` events that do not come after the live row in commit order are skipped). |
-| **Active Firing & Pending Alerts** | Alert List / State Timeline (`w=12`) | `ALERTS{alertname=~"CdcConnectorDown|CdcFreshnessP95Breach|CdcWalRetentionHigh"}` | Displays `inactive`, `pending`, and `firing` timelines for all 3 mandatory alerts. |
+| **Active Firing & Pending Alerts** | State Timeline (`w=12`) | `ALERTS{alertname=~"CdcConnectorDown|CdcFreshnessP95Breach|CdcWalRetentionHigh"}` | Displays `inactive`, `pending`, and `firing` timelines for all 3 mandatory alerts. |
 
 ---
 
@@ -88,7 +88,7 @@ All dashboards are provisioned automatically as code via Grafana provisioning (`
 | Panel | Type | Metric / PromQL | Visual Details |
 |---|---|---|---|
 | **Kafka Topic Bytes In / Out & ISR Shrink Rate** | Time Series (`w=12`) | `sum by (instance) (rate(kafka_server_brokertopicmetrics_bytesin_total[1m]))` & `rate(kafka_server_replicamanager_isrshrinks_total[1m])` | Confirms `min.insync.replicas=2` behavior under single-broker fault injection. |
-| **Schema Registry Versions & Compatibility Rejections** | Time Series + Table (`w=12`) | `schema_registry_registered_count` & `rate(schema_registry_compatibility_errors_total[1m])` | Tracks schema evolution events and rejected incompatible schemas during Experiment #3 (`BACKWARD`, `FORWARD`, `FULL`, `NONE`, `*_TRANSITIVE`). |
+| **Schema Registry Versions & Compatibility Rejections** | Time Series (`w=12`) | `schema_registry_registered_count`, `rate(schema_registry_compatibility_errors_total[1m])` (registrations the registry refused) and the `422` rate of the control-plane `compatibility-check` route in `http_server_requests_seconds_count` (the registry answers those checks with `200`) | Tracks schema evolution events and rejected incompatible schemas during Experiment #3 (`BACKWARD`, `FORWARD`, `FULL`, `NONE`, `*_TRANSITIVE`). |
 
 ---
 
@@ -101,19 +101,21 @@ All dashboards are provisioned automatically as code via Grafana provisioning (`
 |---|---|---|---|
 | **API Request Rate by Route & Status** | Time Series (`w=8`) | `sum by (uri, status) (rate(http_server_requests_seconds_count{application="control-plane-api"}[1m]))` | Highlights `2xx`, `4xx`, `5xx` traffic across `/api/v1/sources/**` and `/api/v1/experiments/**`. |
 | **OAuth2 Auth & Idempotency Enforcement** | Time Series (`w=8`) | `sum by (result) (rate(control_plane_idempotency_total[1m]))` (`new`, `replayed`, `conflict`) + `401/403` auth failures | Proves Request-ID idempotency replay/conflict handling and JWT enforcement. |
-| **Control-Plane API Latency (`p50`, `p95`, `p99`)** | Time Series (`w=8`) | `histogram_quantile(0.50/0.95/0.99, sum(rate(http_server_requests_seconds_bucket{application="control-plane-api"}[1m])) by (le))` | Monitors API responsiveness and `postgres-control-plane` HikariCP pool usage. |
+| **Control-Plane API Latency (p50, p95, p99)** | Time Series (`w=8`) | `histogram_quantile(0.50/0.95/0.99, sum(rate(http_server_requests_seconds_bucket{application="control-plane-api"}[1m])) by (le))` and `sum(hikaricp_connections_active{application="control-plane-api"})` | Monitors API responsiveness and `postgres-control-plane` HikariCP pool usage. |
 
 #### Row 2 — Iceberg Lakehouse & Incremental Snapshots (`y=7, h=8`)
 | Panel | Type | Metric / PromQL | Visual Details |
 |---|---|---|---|
 | **Iceberg Commit Latency & Snapshot Rate** | Time Series (`w=12`) | `histogram_quantile(0.95, sum(rate(cdc_sink_iceberg_commit_duration_seconds_bucket[1m])) by (le, layer))` (`bronze`, `silver`) | Compares Bronze append speed vs Silver merge/dedup commit duration. |
-| **Incremental Snapshot Progress & MinIO Storage** | Time Series + Stat (`w=12`) | `cdc_snapshot_rows_scanned_total`, `cdc_snapshot_active`, and `minio_bucket_usage_total_bytes{bucket="cdc-lakehouse"}` | Shows active snapshot windows alongside S3 Parquet footprint growth. |
+| **Incremental Snapshot Progress** | Time Series (`w=8`) | `sum by (table) (cdc_snapshot_rows_scanned_total)` and `max(cdc_snapshot_active)` | Shows active snapshot windows and the rows read per table. |
+| **MinIO Storage** | Stat (`w=4`) | `minio_bucket_usage_total_bytes{bucket="cdc-lakehouse"}` | S3 Parquet footprint growth. MinIO's scanner refreshes the value every few minutes. |
 
 #### Row 3 — Colima 8 GiB Memory Budget & Container Guardrail (`y=15, h=8`)
 | Panel | Type | Metric / PromQL | Visual Details |
 |---|---|---|---|
 | **JVM Heap Usage % Across Java Services** | Bar Gauge / Time Series (`w=12`) | `sum by (application, instance) (jvm_memory_used_bytes{area="heap"}) / sum by (application, instance) (jvm_memory_max_bytes{area="heap"})` | Monitors `kafka-1..3`, `connect-1..3`, `schema-registry`, `cdc-sink`, `control-plane-api` against tight `-Xmx` ceilings (`> 85%` Amber, `> 95%` Red). |
-| **Allocated Memory Budget vs 8,192 MiB Ceiling** | Table / Gauge (`w=12`) | Static/exporter memory telemetry + `process_resident_memory_bytes` per service | Displays live RSS footprint across services relative to the `7,296 MiB` configured limit and `8,192 MiB` Colima ceiling. |
+| **Resident Memory vs 8,192 MiB Ceiling** | Gauge (`w=5`) | `sum(process_resident_memory_bytes) + sum(minio_node_process_resident_memory_bytes)` | Live RSS against the `7,296 MiB` of configured limits (amber) and the `8,192 MiB` ceiling (red). Both PostgreSQL servers, `iceberg-rest` and `oauth2-server` export no process metrics; `docker stats` covers them. |
+| **Resident Memory per Service** | Table (`w=7`) | The same metrics by `instance` | The services behind the gauge, largest first. |
 
 ---
 
@@ -123,9 +125,13 @@ All three mandatory Prometheus alert rules are surfaced in **Alertmanager**, Gra
 
 | Alert Name | Severity | Expression Summary | `for` Duration | Recovery Visualized |
 |---|---|---|---|---|
-| `CdcConnectorDown` | `critical` | `cdc_connect_connector_status{connector="retail-pg-source"} < 1` or `cdc_connect_task_failed_count > 0` or `absent(cdc_connect_connector_status{connector="retail-pg-source"})` | `1m` | Resolves when connector + task return to `RUNNING (1)` |
+| `CdcConnectorDown` | `critical` | `min by (connector) (cdc_connect_connector_status{connector="retail-pg-source"}) < 1` or `sum by (connector) (cdc_connect_task_failed_count{connector="retail-pg-source"}) > 0` or `absent(cdc_connect_connector_status{connector="retail-pg-source"})` | `1m` | Resolves when connector + task return to `RUNNING (1)` |
 | `CdcFreshnessP95Breach` | `critical` | `(histogram_quantile(0.95, sum(rate(cdc_end_to_end_freshness_seconds_bucket[5m])) by (le)) > 300) or ((time() - max(last_over_time(cdc_sink_heartbeat_last_source_ts_seconds[1h]))) > 300) or absent_over_time(cdc_sink_heartbeat_last_source_ts_seconds[1h])` | `1m` | The histogram term covers slow-but-flowing pipelines; the staleness term fires when events stop entirely (connector or sink outage), where the histogram returns no data; the `absent_over_time` term covers a sink down for > 1h or never started. Resolves when p95 ≤ 300s **and** a heartbeat newer than 300s has been committed |
-| `CdcWalRetentionHigh` | `critical` | `pg_replication_slot_wal_retained_bytes{slot_name="debezium_retail_slot"} > 1073741824` | `1m` | Resolves once connector consumes backlog & advances `confirmed_flush_lsn` |
+| `CdcWalRetentionHigh` | `critical` | `max by (slot_name) (pg_replication_slot_wal_retained_bytes{slot_name="debezium_retail_slot"}) > 1073741824` | `1m` | Resolves once connector consumes backlog & advances `confirmed_flush_lsn` |
+
+The terms of each rule are aggregated to the same labels. An alert keeps one identity, and so one firing entry in the alert history, when the term that matches changes.
+
+`CdcConnectorDown` and `CdcFreshnessP95Breach` also fire on a fresh stack until a source is registered and its first heartbeat has reached Silver.
 
 ### Evaluation Timing
 - `infra/prometheus/prometheus.yml` sets `scrape_interval: 15s` and `evaluation_interval: 15s`. With `for: 1m`, an alert reaches `firing` ≈ 75–105 s after its condition becomes true; experiments hold a fault for ≥ 3 minutes before asserting `firing` ([testing.md §8](testing.md)).
@@ -138,19 +144,22 @@ All three mandatory Prometheus alert rules are surfaced in **Alertmanager**, Gra
 
 ## 8. Metric Ownership (Who Exports Every Metric Used Above)
 
+JMX exporter agents listen on port 9404 and read their rules from `infra/jmx-exporter/`. Prometheus sets `instance` to the bare service name.
+
 Every metric referenced in dashboards or alert rules MUST have exactly one owner below. A milestone that adds a panel or rule adds its metric here first.
 
 | Metric (prefix) | Exporter / Owner | Mechanism |
 |---|---|---|
 | `cdc_end_to_end_freshness_seconds_*`, `cdc_sink_heartbeat_last_source_ts_seconds`, `cdc_sink_events_processed_total`, `cdc_sink_silver_apply_total`, `cdc_sink_dlq_records_total`, `cdc_sink_tombstones_skipped_total`, `cdc_sink_iceberg_commit_duration_seconds_*` | `cdc-sink` | Micrometer → `/metrics` (Prometheus registry) |
-| `cdc_connect_connector_status` (`1`/`0`/`-1`), `cdc_connect_task_failed_count`, `cdc_connect_worker_task_count{worker}` | `control-plane-api` `ConnectStatusPoller` | Polls Connect REST `/connectors/{name}/status` every 15s (with the same worker failover list); exported via `/actuator/prometheus`. If the API itself is down, `CdcConnectorDown` uses `absent(cdc_connect_connector_status)` as an additional `or` term |
-| `cdc_experiment_active{experiment}`, `control_plane_idempotency_total`, `http_server_requests_seconds_*` | `control-plane-api` | Micrometer → `/actuator/prometheus` |
-| `cdc_snapshot_rows_scanned_total`, `cdc_snapshot_active` | Debezium (in `connect-1..3`) | JMX exporter javaagent rules renaming Debezium `debezium.postgres:type=connector-metrics,context=snapshot` MBeans |
+| `cdc_connect_connector_status` (`1`/`0`/`-1`), `cdc_connect_task_failed_count`, `cdc_connect_worker_task_count{worker}` | `control-plane-api` `ConnectStatusPoller` | Polls Connect REST `/connectors/{name}/status` of every registered source every 15s (with the same worker failover list). The status is `1` only if the connector **and** all of its tasks are `RUNNING`, `0` if it is paused, and `-1` otherwise: failed, unassigned, without a task, unknown to Connect, or Connect unreachable; exported via `/actuator/prometheus`. If the API itself is down, `CdcConnectorDown` uses `absent(cdc_connect_connector_status)` as an additional `or` term |
+| `cdc_experiment_active{experiment}`, `control_plane_idempotency_total`, `http_server_requests_seconds_*`, `hikaricp_connections_active` | `control-plane-api` | Micrometer → `/actuator/prometheus` |
+| `cdc_snapshot_rows_scanned_total`, `cdc_snapshot_active` | Debezium (in `connect-1..3`) | JMX exporter javaagent rules renaming Debezium `debezium.postgres:type=connector-metrics,context=snapshot` MBeans. Initial and incremental snapshots both report there |
 | `kafka_server_*`, `kafka_controller_*` | `kafka-1..3` | JMX exporter javaagent ([architecture.md §7](architecture.md)) |
 | `kafka_connect_worker_rebalance_*`, `kafka_connect_connector_task_status` | `connect-1..3` | JMX exporter javaagent |
-| `schema_registry_*` | `schema-registry` | JMX exporter javaagent |
-| ZooKeeper metrics, `up{job="zookeeper"}` | `zookeeper-1..3` | Built-in `PrometheusMetricsProvider` (port 7000) |
+| `schema_registry_*` | `schema-registry` | JMX exporter javaagent. `schema_registry_compatibility_errors_total` counts the `4xx` answers to schema registrations |
+| `zookeeper_*`, `up{job="zookeeper"}` | `zookeeper-1..3` | JMX exporter javaagent. The Confluent image does not ship ZooKeeper's `PrometheusMetricsProvider` |
 | `kafka_consumergroup_lag` | `kafka-exporter` | Native |
 | `pg_replication_slot_wal_retained_bytes{slot_name}` | `postgres-exporter` | **Custom query** in `infra/postgres-exporter/queries.yaml`: `SELECT slot_name, pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn) AS wal_retained_bytes FROM pg_replication_slots` |
-| `minio_bucket_usage_total_bytes` | `minio` | Native `/minio/v2/metrics/cluster` (bearer token generated at startup, from `.env`) |
-| `jvm_memory_*`, `process_resident_memory_bytes` | Java services | Micrometer (own services) / JMX exporter (Confluent services) |
+| `pg_stat_bgwriter_buffers_alloc_total` | `postgres-exporter` | Native |
+| `minio_bucket_usage_total_bytes`, `minio_node_process_resident_memory_bytes` | `minio` | Native `/minio/v2/metrics/bucket` and `/cluster`. `minio-bootstrap` generates the bearer token at startup for the metrics-only account `prometheus_metrics` |
+| `jvm_memory_*`, `process_resident_memory_bytes` | Java services; the Go services export the latter too | Micrometer and `ProcessMemoryMetrics` (own services) / JMX exporter (Confluent services) |
