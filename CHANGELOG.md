@@ -175,4 +175,4 @@ Add the lakehouse storage tier: MinIO with least-privilege accounts, the Iceberg
 - **CI scripts and guards:** 106/106 Bats tests, shellcheck, actionlint, the workflow guard and the compose budget (5,248 MiB) pass.
 - **Not yet done:** remote Phase 16 must pass before the draft is marked ready.
 
-**PR:** pending.
+**PR:** [PR #9](https://github.com/utkarshmankad/cdc-lab/pull/9).

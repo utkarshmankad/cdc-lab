@@ -272,3 +272,5 @@ The Prometheus JMX exporter runs as an in-process `-javaagent` (no extra contain
 - **Security findings fixed:** the upstream REST server logs `jdbc.password` and `s3.secret-access-key` at INFO on start-up. The image pins that logger at WARN, and an integration test asserts that no secret appears in the logs. Clients receive no vended object-store credentials.
 - **Layout:** `cdc-sink`'s `LakehouseTables` and `LakehouseBootstrap` create database.md §3 exactly: 10 format-v2 tables with explicit sequential field IDs, partition specs, identifier fields and merge-on-read Silver. The bootstrap is idempotent and verifies existing tables strictly, allowing additive columns and nothing else.
 - **Impact:** the configured total is 5,248 MiB across 15 services. Phase 11 now also resolves `infra/*/pom.xml` before scanning. Evidence and Tentative RCAs: [M04 record](docs/m04-iceberg-lakehouse.md).
+
+**PR:** [PR #9](https://github.com/utkarshmankad/cdc-lab/pull/9).

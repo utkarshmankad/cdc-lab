@@ -185,7 +185,7 @@ M04 and M07 depend only on M03, so they may proceed in parallel. M10 needs both 
 ## Stage 3 — Lakehouse sink
 
 ### M04 — MinIO, Iceberg REST catalog and lakehouse tables
-- **Status:** IN_PROGRESS
+- **Status:** DONE (PR #9)
 - **Depends on:** M03
 - **Branch:** `feat/m04-iceberg-lakehouse`
 - **Sub-milestones:**
@@ -196,6 +196,7 @@ M04 and M07 depend only on M03, so they may proceed in parallel. M10 needs both 
     - partition specs;
     - field IDs.
   - [x] M04.4 — Unit tests for the schema and partition definitions. A Testcontainers `LakehouseBootstrapIT` (MinIO + iceberg-rest) checks the bootstrap is idempotent when run twice.
+- **PR:** [PR #9](https://github.com/utkarshmankad/cdc-lab/pull/9).
 - **Verified baseline:** Iceberg 1.12.0 (REST server image and sink), `postgres:16-alpine` 16.16, and Chainguard `minio` and `minio-client`, all pinned by digest. The configured total is 5,248 MiB. Owner decisions (2026-12-12): the catalog Postgres role is `iceberg_catalog_user`, as security.md §4 says, and this section's `iceberg_rest_catalog` wording was a typo; Chainguard MinIO replaces the archived upstream images; the REST image is our own Iceberg 1.12.0 build; one time-boxed trivy suppression for the Guava that Iceberg bundles; two scoped license exceptions ([docs/m04-iceberg-lakehouse.md](docs/m04-iceberg-lakehouse.md)).
 - **Verification:**
   - **Compose:** from empty volumes, all 15 services are up in about 30 s and `stack-health.sh` passes. The bootstrap creates 10 tables, then verifies all 10 on a second run. DuckDB 2.0.1 `iceberg_scan`, run as `iceberg_readonly`, reads all 10 empty tables.
