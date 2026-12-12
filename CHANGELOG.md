@@ -93,3 +93,7 @@ Add the first Compose stack: ZooKeeper ×3, Kafka ×3 and Schema Registry with d
 | `architecture.md` | Append the M02 change-log entry: image pins, the approved gate clarification, the health design and deferred metrics. |
 | `plan.md` | Tick the M02 sub-milestones and acceptance items, then mark M02 done with its PR and verification summary. |
 | `CHANGELOG.md` | Record this inventory. |
+
+**Verification:** On Colima, `docker compose up -d --wait` brings all 7 services healthy with no OOM. `stack-health.sh` passes. Killing each broker in turn keeps the `acks=all` round trip lossless (200/200), and the stack recovers after restart. The quorum check fails as expected when one ZooKeeper node is down. 81/81 CI-script Bats tests, shellcheck, actionlint, the compose budget, `compose config`, the PII/forbidden-file/workflow guards, gitleaks and whitespace checks pass. Maven (JDK 21) verify, SpotBugs and the coverage gate pass; Java is unchanged. Remote Phase 16 must pass before the draft is marked ready.
+
+**PR:** [PR #7](https://github.com/utkarshmankad/cdc-lab/pull/7).
