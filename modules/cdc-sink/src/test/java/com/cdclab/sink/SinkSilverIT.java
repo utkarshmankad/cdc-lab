@@ -158,6 +158,53 @@ class SinkSilverIT {
     assertThat(duckDbState()).isEqualTo(state);
     assertThat(stack.rows(TableIdentifier.of("retail_bronze", "products_raw"))).hasSize(16);
     assertThat(stack.read(DlqRouter.DLQ_TOPIC, 0)).isEmpty();
+
+    compactionKeepsTheStateThatDuckDbReads(state);
+  }
+
+  /** Every table gets its turn once the sink has committed as many batches as there are tables. */
+  private static void compactionKeepsTheStateThatDuckDbReads(List<String> state) throws Exception {
+    assertThat(silverDeleteFiles()).isPositive();
+    SinkConfig compacting = stack.config(TOPICS, Map.of("CDC_SINK_COMPACTION_MIN_FILES", "2"));
+    try (CdcSinkApplication sink = CdcSinkApplication.start(compacting, "it-3")) {
+      for (int beat = 1; beat <= 12; beat++) {
+        send(CDC_HEARTBEAT, "u", 2_000 + beat, null, CDC_HEARTBEAT.row(1, T2, 42L));
+        awaitCommitted();
+      }
+      String metrics = stack.get("http://localhost:" + sink.metricsPort() + "/metrics");
+      assertThat(metrics)
+          .containsPattern(
+              "cdc_sink_iceberg_files\\{[^}]*content=\"delete\"[^}]*retail_silver.products\"} 0\\.0")
+          .contains("process_start_time_seconds")
+          .doesNotContain("cdc_sink_maintenance_failures_total{");
+
+      // The guard still knows where the moved rows are.
+      send(PRODUCTS, "r", 1_011, null, product(P1, 1_000, 5));
+      send(ORDERS, "u", 3_000, order("CONFIRMED", T2), order("SHIPPED", T2));
+      awaitCommitted();
+    }
+    List<String> after = duckDbState();
+    assertThat(after).hasSameSizeAs(state);
+    assertThat(after.stream().filter(row -> !row.startsWith("cdc_heartbeat")).toList())
+        .containsExactlyElementsOf(
+            state.stream()
+                .filter(row -> !row.startsWith("cdc_heartbeat"))
+                .map(row ->
+                    row.startsWith("orders|")
+                        ? row.replace("CONFIRMED", "SHIPPED").replace("|1040|", "|3000|")
+                        : row)
+                .toList());
+  }
+
+  private static long silverDeleteFiles() throws Exception {
+    try (RESTCatalog catalog = stack.catalog()) {
+      return Long.parseLong(
+          catalog
+              .loadTable(TableIdentifier.of("retail_silver", "products"))
+              .currentSnapshot()
+              .summary()
+              .get("total-delete-files"));
+    }
   }
 
   /** Every Silver row as text, read by DuckDB through the REST catalog as the read-only account. */

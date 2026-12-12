@@ -29,12 +29,29 @@ public final class LakehouseTables {
   /** Silver namespace: deduplicated current state, LSN-guarded, soft deletes. */
   public static final Namespace SILVER = Namespace.of("retail_silver");
 
+  /**
+   * Properties that bound the table metadata: the catalog deletes all but the newest metadata
+   * files. Iceberg keeps every one by default. They do not change the layout, so the bootstrap sets
+   * them on existing tables.
+   */
+  public static final Map<String, String> METADATA_PROPERTIES =
+      Map.of(
+          "write.metadata.delete-after-commit.enabled", "true",
+          "write.metadata.previous-versions-max", "20");
+
   /** Properties every lakehouse table carries (database.md section 3). */
   public static final Map<String, String> COMMON_PROPERTIES =
       Map.of(
-          "format-version", "2",
-          "write.format.default", "parquet",
-          "write.parquet.compression-codec", "zstd");
+          "format-version",
+          "2",
+          "write.format.default",
+          "parquet",
+          "write.parquet.compression-codec",
+          "zstd",
+          "write.metadata.delete-after-commit.enabled",
+          METADATA_PROPERTIES.get("write.metadata.delete-after-commit.enabled"),
+          "write.metadata.previous-versions-max",
+          METADATA_PROPERTIES.get("write.metadata.previous-versions-max"));
 
   /** Additional Silver properties: Iceberg v2 merge-on-read row-level changes. */
   public static final Map<String, String> SILVER_PROPERTIES =

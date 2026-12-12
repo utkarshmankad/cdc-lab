@@ -2,11 +2,16 @@ package com.cdclab.sink.metrics;
 
 import com.cdclab.sink.silver.ApplyOutcome;
 import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
+import org.apache.iceberg.catalog.TableIdentifier;
 
 /**
  * The sink's Micrometer meters (design.md section "Metric ownership"). Prometheus names: {@code
@@ -14,7 +19,9 @@ import java.util.Objects;
  * cdc_sink_tombstones_skipped_total{topic}}, {@code
  * cdc_sink_iceberg_commit_duration_seconds{layer}}, {@code
  * cdc_sink_silver_apply_total{table,outcome}}, {@code cdc_end_to_end_freshness_seconds{table}},
- * {@code cdc_sink_heartbeat_last_source_ts_seconds} and {@code cdc_sink_batches_committed_total}.
+ * {@code cdc_sink_heartbeat_last_source_ts_seconds}, {@code cdc_sink_batches_committed_total},
+ * {@code cdc_sink_iceberg_files{table,content}}, {@code cdc_sink_maintenance_duration_seconds} and
+ * {@code cdc_sink_maintenance_failures_total}.
  */
 public final class SinkMetrics {
 
@@ -28,6 +35,7 @@ public final class SinkMetrics {
 
   private final MeterRegistry registry;
   private final HeartbeatStalenessGauge heartbeat;
+  private final Map<String, AtomicLong> files = new ConcurrentHashMap<>();
 
   /**
    * Creates the metrics on a registry.
@@ -155,6 +163,60 @@ public final class SinkMetrics {
         .publishPercentileHistogram()
         .register(registry)
         .record(duration);
+  }
+
+  /**
+   * Records how many files a table consists of. Rising numbers mean that compaction does not keep
+   * up.
+   *
+   * @param table the Iceberg table
+   * @param data data files in the current snapshot
+   * @param deletes delete files in the current snapshot
+   */
+  public void tableFiles(TableIdentifier table, long data, long deletes) {
+    files(table, "data").set(data);
+    files(table, "delete").set(deletes);
+  }
+
+  private AtomicLong files(TableIdentifier table, String content) {
+    return files.computeIfAbsent(
+        table + "/" + content,
+        key -> {
+          AtomicLong value = new AtomicLong();
+          Gauge.builder("cdc.sink.iceberg.files", value, AtomicLong::get)
+              .description("Files in the current snapshot of an Iceberg table")
+              .tag("table", table.toString())
+              .tag("content", content)
+              .register(registry);
+          return value;
+        });
+  }
+
+  /**
+   * Records one compaction with snapshot expiry.
+   *
+   * @param table the Iceberg table
+   * @param duration elapsed time, during which no batch was processed
+   */
+  public void maintenance(TableIdentifier table, Duration duration) {
+    Timer.builder("cdc.sink.maintenance.duration")
+        .description("Compaction and snapshot expiry of an Iceberg table")
+        .tag("table", table.toString())
+        .register(registry)
+        .record(duration);
+  }
+
+  /**
+   * Counts failed maintenance runs.
+   *
+   * @param table the Iceberg table
+   */
+  public void maintenanceFailed(TableIdentifier table) {
+    Counter.builder("cdc.sink.maintenance.failures")
+        .description("Maintenance runs that failed; the data is not affected")
+        .tag("table", table.toString())
+        .register(registry)
+        .increment();
   }
 
   private static String sourceTable(String topic) {

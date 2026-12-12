@@ -25,7 +25,7 @@ COPY target/cdc-sink-*.jar /opt/cdc-sink/app/
 USER 10002:10002
 WORKDIR /opt/cdc-sink
 EXPOSE 8080
-ENV JAVA_OPTS="-Xms224m -Xmx320m -XX:MaxMetaspaceSize=96m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC"
+ENV JAVA_OPTS="-Xms192m -Xmx256m -XX:MaxMetaspaceSize=96m -XX:ReservedCodeCacheSize=48m -XX:MaxDirectMemorySize=32m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC -Diceberg.worker.num-threads=2"
 # JAVA_OPTS is split on spaces on purpose (one flag per word). exec makes the JVM PID 1, so SIGTERM
 # reaches its shutdown hook and the batch in progress is committed before exit.
 ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -cp '/opt/cdc-sink/app/*:/opt/cdc-sink/lib/*' com.cdclab.sink.CdcSinkMain"]

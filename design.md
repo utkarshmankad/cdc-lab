@@ -62,7 +62,7 @@ All dashboards are provisioned automatically as code via Grafana provisioning (`
 | Panel | Type | Metric / PromQL | Visual Details |
 |---|---|---|---|
 | **Silver LSN Guard Outcomes (Idempotency & Snapshot Safety)** | Time Series (`w=12`) | `sum by (outcome) (rate(cdc_sink_silver_apply_total[1m]))` where `outcome ∈ {upserted, soft_deleted, skipped_duplicate_lsn, skipped_snapshot_behind_live, dlq_routed}` | Explicitly proves during Experiment #4 (Incremental Snapshot + Live Writes) that stale `op='r'` reads are `skipped_snapshot_behind_live` rather than overwriting live writes (Decision D16 in [architecture.md §4.2](architecture.md): only `r` events that do not come after the live row in commit order are skipped). |
-| **Active Firing & Pending Alerts** | State Timeline (`w=12`) | `ALERTS{alertname=~"CdcConnectorDown|CdcFreshnessP95Breach|CdcWalRetentionHigh"}` | Displays `inactive`, `pending`, and `firing` timelines for all 3 mandatory alerts. |
+| **Active Firing & Pending Alerts** | State Timeline (`w=12`) | `ALERTS{alertname=~"CdcConnectorDown|CdcFreshnessP95Breach|CdcWalRetentionHigh|CdcSinkRestarting|CdcConsumerLagGrowing"}` | Displays `inactive`, `pending`, and `firing` timelines for the 3 mandatory alerts and the 2 early warnings. |
 
 ---
 
@@ -117,6 +117,12 @@ All dashboards are provisioned automatically as code via Grafana provisioning (`
 | **Resident Memory vs 8,192 MiB Ceiling** | Gauge (`w=5`) | `sum(process_resident_memory_bytes) + sum(minio_node_process_resident_memory_bytes)` | Live RSS against the `7,296 MiB` of configured limits (amber) and the `8,192 MiB` ceiling (red). Both PostgreSQL servers, `iceberg-rest` and `oauth2-server` export no process metrics; `docker stats` covers them. |
 | **Resident Memory per Service** | Table (`w=7`) | The same metrics by `instance` | The services behind the gauge, largest first. |
 
+#### Row 4 — Table Health & Sink Maintenance (`y=23, h=8`)
+| Panel | Type | Metric / PromQL | Visual Details |
+|---|---|---|---|
+| **Iceberg Files per Table** | Time Series (`w=12`) | `sum by (table, content) (cdc_sink_iceberg_files)` | A healthy table looks like a saw-tooth: files pile up and compaction merges them. A line that only rises means that compaction has stopped. |
+| **Sink Maintenance & Restarts** | Time Series (`w=12`) | `sum by (table) (rate(cdc_sink_maintenance_duration_seconds_sum[5m]))`, `sum(increase(cdc_sink_maintenance_failures_total[5m]))` and `sum(changes(process_start_time_seconds{job="cdc-sink"}[15m]))` | Share of the time spent on maintenance (about 17 % for all tables together at most), failed runs and restarts. |
+
 ---
 
 ## 7. Alert Rules & Visual Integration
@@ -132,6 +138,13 @@ All three mandatory Prometheus alert rules are surfaced in **Alertmanager**, Gra
 The terms of each rule are aggregated to the same labels. An alert keeps one identity, and so one firing entry in the alert history, when the term that matches changes.
 
 `CdcConnectorDown` and `CdcFreshnessP95Breach` also fire on a fresh stack until a source is registered and its first heartbeat has reached Silver.
+
+Two more alerts warn before the freshness SLO is breached. They were added after incident #16, in which the first alert came 9.5 minutes after the first crash:
+
+| Alert Name | Severity | Expression Summary | `for` Duration | Meaning |
+|---|---|---|---|---|
+| `CdcSinkRestarting` | `critical` | `sum(changes(process_start_time_seconds{job="cdc-sink"}[15m])) >= 2` | none | Crash loop. The container status looks healthy between kills |
+| `CdcConsumerLagGrowing` | `warning` | consumer lag of `cdc-sink` `> 10000` **and** `deriv(...[3m:15s]) > 0` | `1m` | The sink does not keep up. A backlog that shrinks does not fire |
 
 ### Evaluation Timing
 - `infra/prometheus/prometheus.yml` sets `scrape_interval: 15s` and `evaluation_interval: 15s`. With `for: 1m`, an alert reaches `firing` ≈ 75–105 s after its condition becomes true; experiments hold a fault for ≥ 3 minutes before asserting `firing` ([testing.md §8](testing.md)).
@@ -150,7 +163,7 @@ Every metric referenced in dashboards or alert rules MUST have exactly one owner
 
 | Metric (prefix) | Exporter / Owner | Mechanism |
 |---|---|---|
-| `cdc_end_to_end_freshness_seconds_*`, `cdc_sink_heartbeat_last_source_ts_seconds`, `cdc_sink_events_processed_total`, `cdc_sink_silver_apply_total`, `cdc_sink_dlq_records_total`, `cdc_sink_tombstones_skipped_total`, `cdc_sink_iceberg_commit_duration_seconds_*` | `cdc-sink` | Micrometer → `/metrics` (Prometheus registry) |
+| `cdc_end_to_end_freshness_seconds_*`, `cdc_sink_heartbeat_last_source_ts_seconds`, `cdc_sink_events_processed_total`, `cdc_sink_silver_apply_total`, `cdc_sink_dlq_records_total`, `cdc_sink_tombstones_skipped_total`, `cdc_sink_iceberg_commit_duration_seconds_*`, `cdc_sink_iceberg_files{table,content}`, `cdc_sink_maintenance_duration_seconds_*`, `cdc_sink_maintenance_failures_total`, `process_start_time_seconds` | `cdc-sink` | Micrometer → `/metrics` (Prometheus registry) |
 | `cdc_connect_connector_status` (`1`/`0`/`-1`), `cdc_connect_task_failed_count`, `cdc_connect_worker_task_count{worker}` | `control-plane-api` `ConnectStatusPoller` | Polls Connect REST `/connectors/{name}/status` of every registered source every 15s (with the same worker failover list). The status is `1` only if the connector **and** all of its tasks are `RUNNING`, `0` if it is paused, and `-1` otherwise: failed, unassigned, without a task, unknown to Connect, or Connect unreachable; exported via `/actuator/prometheus`. If the API itself is down, `CdcConnectorDown` uses `absent(cdc_connect_connector_status)` as an additional `or` term |
 | `cdc_experiment_active{experiment}`, `control_plane_idempotency_total`, `http_server_requests_seconds_*`, `hikaricp_connections_active` | `control-plane-api` | Micrometer → `/actuator/prometheus` |
 | `cdc_snapshot_rows_scanned_total`, `cdc_snapshot_active` | Debezium (in `connect-1..3`) | JMX exporter javaagent rules renaming Debezium `debezium.postgres:type=connector-metrics,context=snapshot` MBeans. Initial and incremental snapshots both report there |

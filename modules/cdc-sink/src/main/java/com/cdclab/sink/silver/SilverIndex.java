@@ -1,10 +1,13 @@
 package com.cdclab.sink.silver;
 
+import com.cdclab.sink.lakehouse.LiveRows;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -13,11 +16,9 @@ import java.util.Set;
 import java.util.function.BiPredicate;
 import org.apache.iceberg.DataFile;
 import org.apache.iceberg.FileScanTask;
-import org.apache.iceberg.MetadataColumns;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.Table;
-import org.apache.iceberg.data.IcebergGenerics;
 import org.apache.iceberg.data.Record;
 import org.apache.iceberg.expressions.Expression;
 import org.apache.iceberg.expressions.Expressions;
@@ -27,16 +28,17 @@ import org.apache.iceberg.io.CloseableIterable;
  * The location and guard state of the rows of one Silver table at one snapshot, so that the LSN
  * guard needs no table scan per batch.
  *
- * <p>The index holds at most {@code maxKeys} rows, dropping the least recently used. While it holds
- * every row, an unknown key is known to be new. Once it has dropped rows it looks unknown keys up
- * in the table, which is slower but gives the same answer.
+ * <p>The index holds the location of at most {@code maxKeys} rows, dropping the least recently
+ * used, and a small fingerprint of every key. A key without a fingerprint is certainly new, so
+ * inserts never touch the table. Only a change to a row whose location was dropped is looked up in
+ * the table, which is slower but gives the same answer.
  */
 final class SilverIndex {
 
   private final int maxKeys;
   private final Map<Object, RowLocation> rows = new LinkedHashMap<>(16, 0.75f, true);
+  private final KeyFingerprints known = new KeyFingerprints();
   private Long snapshotId;
-  private boolean complete = true;
 
   private SilverIndex(int maxKeys, Long snapshotId) {
     this.maxKeys = maxKeys;
@@ -57,7 +59,7 @@ final class SilverIndex {
         Expressions.alwaysTrue(),
         (key, location) -> {
           index.put(key, location);
-          return index.complete;
+          return true;
         });
     return index;
   }
@@ -95,13 +97,13 @@ final class SilverIndex {
     Set<Object> unknown = new HashSet<>();
     for (Object key : keys) {
       RowLocation location = rows.get(key);
-      if (location == null) {
-        unknown.add(key);
-      } else {
+      if (location != null) {
         found.put(key, location);
+      } else if (known.mayContain(key)) {
+        unknown.add(key);
       }
     }
-    if (!complete && !unknown.isEmpty()) {
+    if (!unknown.isEmpty()) {
       Expression filter =
           Expressions.in(
               SilverRowMapper.keyField(table.schema()).name(), unknown.toArray(new Object[0]));
@@ -109,8 +111,11 @@ final class SilverIndex {
           table,
           filter,
           (key, location) -> {
-            found.put(key, location);
-            return true;
+            // The filter only skips row groups.
+            if (unknown.remove(key)) {
+              found.put(key, location);
+            }
+            return !unknown.isEmpty();
           });
     }
     return found;
@@ -127,11 +132,32 @@ final class SilverIndex {
     snapshotId = committedSnapshotId;
   }
 
+  /**
+   * Whether the location of a row is held in memory.
+   *
+   * @param key the primary key
+   * @return {@code false} if it was dropped or never existed
+   */
+  boolean holds(Object key) {
+    return rows.containsKey(key);
+  }
+
+  /**
+   * Moves the index to a snapshot that stores the same rows in other files.
+   *
+   * @param committedSnapshotId the new snapshot
+   * @param moved the new location of every moved row this index {@link #holds}
+   */
+  void relocate(long committedSnapshotId, Map<Object, RowLocation> moved) {
+    rows.replaceAll((key, old) -> moved.getOrDefault(key, old));
+    snapshotId = committedSnapshotId;
+  }
+
   private void put(Object key, RowLocation location) {
+    known.add(key);
     rows.put(key, location);
     if (rows.size() > maxKeys) {
       rows.remove(rows.keySet().iterator().next());
-      complete = false;
     }
   }
 
@@ -142,39 +168,37 @@ final class SilverIndex {
     }
     Schema schema = table.schema();
     String keyName = SilverRowMapper.keyField(schema).name();
-    Schema projection =
-        new Schema(
-            List.of(
-                schema.findField(keyName),
-                schema.findField("source_lsn"),
-                schema.findField("source_commit_lsn"),
-                schema.findField("source_op"),
-                MetadataColumns.FILE_PATH,
-                MetadataColumns.ROW_POSITION));
-    Map<String, DataFile> files = new HashMap<>();
-    try (CloseableIterable<FileScanTask> tasks =
-            table.newScan().useSnapshot(snapshotId).filter(filter).planFiles();
-        CloseableIterable<Record> records =
-            IcebergGenerics.read(table)
-                .useSnapshot(snapshotId)
-                .where(filter)
-                .project(projection)
-                .build()) {
-      tasks.forEach(task -> files.put(task.file().location(), task.file().copyWithoutStats()));
-      for (Record row : records) {
-        SilverState state =
-            new SilverState(
-                (Long) row.getField("source_lsn"),
-                (Long) row.getField("source_commit_lsn"),
-                ((String) row.getField("source_op")).intern());
-        DataFile file = files.get(row.getField(MetadataColumns.FILE_PATH.name()).toString());
-        long position = (Long) row.getField(MetadataColumns.ROW_POSITION.name());
-        if (!consumer.test(row.getField(keyName), new RowLocation(state, file, position))) {
-          return;
-        }
-      }
+    Schema projection = schema.select(keyName, "source_lsn", "source_commit_lsn", "source_op");
+    List<FileScanTask> tasks = new ArrayList<>();
+    try (CloseableIterable<FileScanTask> planned =
+        table.newScan().useSnapshot(snapshotId).filter(filter).planFiles()) {
+      planned.forEach(tasks::add);
     } catch (IOException failure) {
-      throw new UncheckedIOException("reading the Silver rows of " + table.name(), failure);
+      throw new UncheckedIOException("planning a scan of " + table.name(), failure);
     }
+    Map<DataFile, DataFile> slim = new IdentityHashMap<>();
+    LiveRows.read(
+        table,
+        tasks,
+        projection,
+        filter,
+        (file, position, row) ->
+            consumer.test(
+                row.getField(keyName),
+                new RowLocation(
+                    state(row), slim.computeIfAbsent(file, DataFile::copyWithoutStats), position)));
+  }
+
+  /**
+   * The guard columns of a stored row.
+   *
+   * @param row a row with at least the guard columns
+   * @return its state
+   */
+  static SilverState state(Record row) {
+    return new SilverState(
+        (Long) row.getField("source_lsn"),
+        (Long) row.getField("source_commit_lsn"),
+        ((String) row.getField("source_op")).intern());
   }
 }

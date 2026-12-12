@@ -155,3 +155,55 @@ tests:
               description: "The source keeps more than 1 GiB of WAL for the slot. Restore the consumer of the slot; never drop the slot to free the space."
               runbook: "debugging.md, Runbook C"
       - {eval_time: 4m, alertname: CdcWalRetentionHigh, exp_alerts: []}
+
+  - name: one restart is a deployment, two within 15 minutes are a crash loop
+    interval: 15s
+    input_series:
+      # Restarts at 2m and at 6m.
+      - series: 'process_start_time_seconds{job="cdc-sink", instance="cdc-sink"}'
+        values: "100x7 220x15 460x80"
+      - series: 'process_start_time_seconds{job="control-plane-api", instance="control-plane-api"}'
+        values: "1+1x100"
+    alert_rule_test:
+      - {eval_time: 5m45s, alertname: CdcSinkRestarting, exp_alerts: []}
+      - eval_time: 6m
+        alertname: CdcSinkRestarting
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: "cdc-sink restarted 2 times in 15 minutes"
+              description: "The sink is probably in a crash loop. Check the kernel log for out-of-memory kills; the container status does not show them."
+              runbook: "debugging.md, Runbook H"
+      - {eval_time: 18m, alertname: CdcSinkRestarting, exp_alerts: []}
+
+  - name: growing lag fires, a draining backlog does not
+    interval: 15s
+    input_series:
+      # Grows by 1,000 per 15 s to 40,000 at 10m, then drains by 2,000.
+      - series: 'kafka_consumergroup_lag{consumergroup="cdc-sink", topic="cdc.public.orders", partition="0"}'
+        values: "0+1000x40 38000-2000x19"
+      # Not committed yet: the exporter reports -1.
+      - series: 'kafka_consumergroup_lag{consumergroup="cdc-sink", topic="cdc.public.orders", partition="1"}'
+        values: "-1x60"
+      - series: 'kafka_consumergroup_lag{consumergroup="other", topic="cdc.public.orders", partition="0"}'
+        values: "0+9000x60"
+    alert_rule_test:
+      - {eval_time: 3m30s, alertname: CdcConsumerLagGrowing, exp_alerts: []}
+      - eval_time: 5m
+        alertname: CdcConsumerLagGrowing
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "cdc-sink is 20k records behind and falling further back"
+              description: "The sink does not keep up with the change stream, or has stopped."
+              runbook: "debugging.md, Runbooks D and H"
+      - {eval_time: 12m30s, alertname: CdcConsumerLagGrowing, exp_alerts: []}
+
+  - name: a short burst that is absorbed stays silent
+    interval: 15s
+    input_series:
+      - series: 'kafka_consumergroup_lag{consumergroup="cdc-sink", topic="cdc.public.orders", partition="0"}'
+        values: "0x7 12000 15000 9000 2000 0x20"
+    alert_rule_test:
+      - {eval_time: 2m15s, alertname: CdcConsumerLagGrowing, exp_alerts: []}
+      - {eval_time: 3m, alertname: CdcConsumerLagGrowing, exp_alerts: []}

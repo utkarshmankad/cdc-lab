@@ -150,7 +150,9 @@ erDiagram
 
 ## 3. Target Apache Iceberg Lakehouse (`retail_bronze` & `retail_silver`)
 
-All target tables use **Apache Iceberg Format Version 2** (`format-version = 2`), Parquet compression (`zstd`), and MinIO warehouse path `s3://cdc-lakehouse/warehouse/`.
+All target tables use **Apache Iceberg Format Version 2** (`format-version = 2`), Parquet compression (`zstd`), and MinIO warehouse path `s3://cdc-lakehouse/warehouse/`. The catalog keeps the newest 20 metadata files per table (`write.metadata.delete-after-commit.enabled = true`, `write.metadata.previous-versions-max = 20`).
+
+`cdc-sink` compacts the tables and drops snapshots older than 5 minutes ([architecture.md §4.2](architecture.md), Decision D17). Time travel therefore reaches back about 5 minutes. Compaction copies rows unchanged: Bronze keeps every event, and Silver keeps its soft-deleted rows.
 
 ### 3.1 Bronze Layer (`retail_bronze`)
 Append-only raw CDC event tables (`products_raw`, `orders_raw`, `order_items_raw`, `price_changes_raw`, `cdc_heartbeat_raw`). Duplicate at-least-once Kafka deliveries are intentionally retained in Bronze for raw auditability.

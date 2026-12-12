@@ -25,11 +25,13 @@ exec(code)' "$COMPOSE" "$DASHBOARDS" "$@"
   promtool test rules infra/prometheus/tests/cdc.test.yml
 }
 
-@test "exactly the three mandatory alerts exist, each critical after 1 minute" {
+@test "the three mandatory alerts are critical after 1 minute, and two more warn early" {
   check '
-rules = [r for g in yaml.safe_load(open(sys.argv[1]))["groups"] for r in g["rules"]]
-assert sorted(r["alert"] for r in rules) == ["CdcConnectorDown", "CdcFreshnessP95Breach", "CdcWalRetentionHigh"]
-assert all(r["for"] == "1m" and r["labels"] == {"severity": "critical"} for r in rules)
+rules = {r["alert"]: r for g in yaml.safe_load(open(sys.argv[1]))["groups"] for r in g["rules"]}
+mandatory = {"CdcConnectorDown", "CdcFreshnessP95Breach", "CdcWalRetentionHigh"}
+assert set(rules) == mandatory | {"CdcSinkRestarting", "CdcConsumerLagGrowing"}
+assert all(rules[n]["for"] == "1m" and rules[n]["labels"] == {"severity": "critical"} for n in mandatory)
+assert all("debugging.md" in r["annotations"]["runbook"] for r in rules.values())
 ' "$PROMETHEUS/cdc.rules.yml"
 }
 

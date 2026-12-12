@@ -34,6 +34,10 @@ import org.apache.iceberg.catalog.TableIdentifier;
  *     CDC_SINK_DLQ_MIN_INSYNC_REPLICAS}, default 2)
  * @param silverIndexMaxKeys most rows per Silver table whose location is kept in memory ({@code
  *     CDC_SINK_SILVER_INDEX_MAX_KEYS})
+ * @param compactionMinFiles new data and delete files after which a table is compacted ({@code
+ *     CDC_SINK_COMPACTION_MIN_FILES})
+ * @param snapshotMaxAge age at which Iceberg snapshots are dropped ({@code
+ *     CDC_SINK_SNAPSHOT_MAX_AGE_MS})
  */
 public record SinkConfig(
     String bootstrapServers,
@@ -50,7 +54,9 @@ public record SinkConfig(
     Duration flushInterval,
     int dlqReplicationFactor,
     int dlqMinInsyncReplicas,
-    int silverIndexMaxKeys) {
+    int silverIndexMaxKeys,
+    int compactionMinFiles,
+    Duration snapshotMaxAge) {
 
   /** Topic prefix of Debezium change topics ({@code topic.prefix=cdc}, schema {@code public}). */
   public static final String TOPIC_PREFIX = "cdc.public.";
@@ -89,6 +95,12 @@ public record SinkConfig(
     if (silverIndexMaxKeys < 1) {
       throw new IllegalArgumentException("CDC_SINK_SILVER_INDEX_MAX_KEYS must be positive");
     }
+    if (compactionMinFiles < 2) {
+      throw new IllegalArgumentException("CDC_SINK_COMPACTION_MIN_FILES must be at least 2");
+    }
+    if (snapshotMaxAge.isNegative() || snapshotMaxAge.isZero()) {
+      throw new IllegalArgumentException("CDC_SINK_SNAPSHOT_MAX_AGE_MS must be positive");
+    }
   }
 
   /**
@@ -122,7 +134,9 @@ public record SinkConfig(
         Duration.ofMillis(integer(env, "CDC_SINK_FLUSH_INTERVAL_MS", 1000)),
         integer(env, "CDC_SINK_DLQ_REPLICATION_FACTOR", 3),
         integer(env, "CDC_SINK_DLQ_MIN_INSYNC_REPLICAS", 2),
-        integer(env, "CDC_SINK_SILVER_INDEX_MAX_KEYS", 100_000));
+        integer(env, "CDC_SINK_SILVER_INDEX_MAX_KEYS", 100_000),
+        integer(env, "CDC_SINK_COMPACTION_MIN_FILES", 100),
+        Duration.ofMillis(integer(env, "CDC_SINK_SNAPSHOT_MAX_AGE_MS", 300_000)));
   }
 
   /**
@@ -186,6 +200,10 @@ public record SinkConfig(
         + dlqMinInsyncReplicas
         + ", silverIndexMaxKeys="
         + silverIndexMaxKeys
+        + ", compactionMinFiles="
+        + compactionMinFiles
+        + ", snapshotMaxAge="
+        + snapshotMaxAge
         + "]";
   }
 

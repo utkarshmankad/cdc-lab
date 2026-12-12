@@ -70,6 +70,9 @@ class SinkConfigTest {
     "CDC_SINK_DLQ_MIN_INSYNC_REPLICAS, 0",
     "CDC_SINK_DLQ_MIN_INSYNC_REPLICAS, 4",
     "CDC_SINK_SILVER_INDEX_MAX_KEYS, 0",
+    "CDC_SINK_COMPACTION_MIN_FILES, 1",
+    "CDC_SINK_SNAPSHOT_MAX_AGE_MS, 0",
+    "CDC_SINK_SNAPSHOT_MAX_AGE_MS, -1",
   })
   void rejectsInvalidValues(String name, String value) {
     Map<String, String> env = new HashMap<>(SECRET_ONLY);

@@ -457,3 +457,67 @@ Add the observability stack: metrics from every service, the three mandatory ale
 - **Images:** Trivy reports 0 fixable HIGH/CRITICAL findings for the two rebuilt project images. Third-party images are listed in [docs/m10-observability.md](docs/m10-observability.md).
 
 **PR:** [PR #15](https://github.com/utkarshmankad/cdc-lab/pull/15).
+
+## 2026-12-12 — Runbook for the cdc-sink crash loop (incident #16)
+
+| File | Change and reason |
+|---|---|
+| `debugging.md` | Add Runbook H: detection, RCA matrix, remediation, verification and the full record of incident #16. Runbooks D and G point to `RestartCount`, because `OOMKilled` is reset by a restart. |
+| `docs/m06-sink-silver.md` | Link the known small-file limit to the incident. |
+| `CHANGELOG.md` | Record this inventory. |
+
+**Verification:** every detection command was run against the live stack. The remediation restored the service: lag fell from 206,869 to 0, the alert resolved, and Silver equals PostgreSQL row by row. No code or configuration changes.
+
+## 2026-12-12 — Sink table maintenance (fix for incident #16)
+
+`cdc-sink` now compacts its tables and expires old snapshots, starts in seconds, and stays within its memory limit.
+
+| File | Change and reason |
+|---|---|
+| `docker-compose.yml` | Fit the sink's JVM bounds into its 512 MiB: heap 256 MiB, capped code cache and direct buffers, two Iceberg worker threads. |
+| `infra/prometheus/cdc.rules.yml` | Add `CdcSinkRestarting` and `CdcConsumerLagGrowing`. |
+| `infra/prometheus/tests/cdc.test.yml` | Test both alerts, including a single restart, a short burst and a draining backlog, which must stay silent. |
+| `infra/grafana/dashboards/cdc-control-plane-iceberg.json` | Add "Iceberg Files per Table" and "Sink Maintenance & Restarts". |
+| `infra/grafana/dashboards/cdc-pipeline-overview.json` | Show the two new alerts in the alert timeline. |
+| `modules/cdc-sink/Dockerfile` | Same JVM bounds as Compose. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/CdcSinkApplication.java` | Wire the maintenance, and export the process start time for the restart alert. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/SinkConfig.java` | Add `CDC_SINK_COMPACTION_MIN_FILES` and `CDC_SINK_SNAPSHOT_MAX_AGE_MS`. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/lakehouse/LakehouseBootstrap.java` | Set the metadata limits on existing tables. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/lakehouse/LakehouseTables.java` | Keep only the newest 20 metadata files per table. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/lakehouse/LiveRows.java` | New. Reads a table with every file opened once. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/maintenance/RowRelocation.java` | New. Tells the Silver index where compaction moved its rows. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/maintenance/TableCompactor.java` | New. Merges small files and applies position deletes in one commit. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/maintenance/TableMaintenance.java` | New. Decides when a table is compacted and its snapshots are expired. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/metrics/SinkMetrics.java` | Add file counts, maintenance time and maintenance failures. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/pipeline/SinkLoop.java` | Run the maintenance after a batch whose offsets are committed. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/silver/IcebergSilverWriter.java` | Move the index along with compacted rows. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/silver/KeyFingerprints.java` | New. Recognises new keys without reading the table. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/silver/SilverIndex.java` | Read tables through `LiveRows`, and look up only keys that may exist. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/silver/SilverWriter.java` | Add the relocation contract. |
+| `modules/cdc-sink/src/main/resources/logback.xml` | Silence one log line per opened Parquet file. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/SinkConfigTest.java` | Reject invalid maintenance settings. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/SinkSilverIT.java` | Compact the real tables and check with DuckDB that nothing changed. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/SinkStack.java` | Accept extra settings. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/lakehouse/LakehouseBootstrapTest.java` | Cover the metadata limits on older tables. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/maintenance/TableMaintenanceTest.java` | New. Content, guard, schema change, expiry, pacing, fairness, races, and one open per file. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/pipeline/SinkLoopTest.java` | Expect one maintenance call per committed batch. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/silver/InMemorySilverWriter.java` | Implement the relocation contract. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/silver/KeyFingerprintsTest.java` | New. A known key is never reported as new. |
+| `scripts/ci/tests/observability_config.bats` | Expect the two early warnings next to the mandatory alerts. |
+| `scripts/ci/tests/sink_config.bats` | Expect the new JVM bounds. |
+| `architecture.md` | Describe the maintenance, Decision D17 and the new JVM bounds. |
+| `database.md` | Document the metadata limits and the reach of time travel. |
+| `debugging.md` | Update Runbook H for a sink that compacts, and record the fix. |
+| `design.md` | Add the two alerts, the two panels and the owners of the new metrics. |
+| `docs/m06-sink-silver.md` | Mark the small-file limit as solved. |
+| `README.md` | Mention the early warnings. |
+| `specs.md` | Add the early-warning alerts. |
+| `CHANGELOG.md` | Record this inventory. |
+
+**Verification:**
+- **Maven (JDK 21):** Spotless, Checkstyle, `verify -Pintegration` and the coverage gate pass: 223 unit and 16 integration tests. `cdc-sink` has 96% line and 93% branch coverage. SpotBugs/FindSecBugs at Low finds 0.
+- **Live:** the fragmented tables of incident #16 went from 10,798 files to 20 within the committed 512 MiB. After 53 minutes of load, with one forced kill, 1,107,453 live rows and 1,312,835 events were identical to the source. Details in Runbook H ([debugging.md](debugging.md)).
+- **CI scripts and guards:** 122/122 Bats tests, including the alert unit tests, shellcheck, the PII and forbidden-file guards, gitleaks and the compose budget (7,808 MiB, unchanged) pass.
+- **Image:** Trivy reports 0 fixable HIGH/CRITICAL findings for `cdc-sink`.
+
+**PR:** [PR #18](https://github.com/utkarshmankad/cdc-lab/pull/18).

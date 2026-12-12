@@ -522,7 +522,7 @@ services:
       schema-registry: {condition: service_healthy}
       iceberg-rest: {condition: service_healthy}
     environment:
-      JAVA_OPTS: "-Xms224m -Xmx320m -XX:MaxMetaspaceSize=96m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC"
+      JAVA_OPTS: "-Xms192m -Xmx256m -XX:MaxMetaspaceSize=96m -XX:ReservedCodeCacheSize=48m -XX:MaxDirectMemorySize=32m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC -Diceberg.worker.num-threads=2"
       KAFKA_BOOTSTRAP_SERVERS: "kafka-1:9092,kafka-2:9092,kafka-3:9092"
       CDC_SINK_GROUP_ID: "cdc-sink"
       SCHEMA_REGISTRY_URL: "http://schema-registry:8081"
