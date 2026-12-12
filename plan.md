@@ -147,7 +147,7 @@ M04 and M07 depend only on M03, so they may proceed in parallel. M10 needs both 
   - [x] Killing any one broker keeps a produce/consume round trip working with `acks=all`. Recorded in the PR's Verification section.
 
 ### M03 — Source Postgres, Kafka Connect ×3 and Debezium
-- **Status:** IN_PROGRESS
+- **Status:** DONE (PR #8)
 - **Depends on:** M02
 - **Branch:** `feat/m03-source-connect-debezium`
 - **Sub-milestones:**
@@ -173,6 +173,7 @@ M04 and M07 depend only on M03, so they may proceed in parallel. M10 needs both 
     - 3 Connect workers in the group;
     - plugin present;
     - source database reachable with logical replication.
+- **PR:** [PR #8](https://github.com/utkarshmankad/cdc-lab/pull/8).
 - **Verified baseline:** `postgres:16-alpine` 16.16 and `cp-kafka-connect` 7.9.11, both digest-pinned. Debezium PostgreSQL 3.7.1.Final, SHA-256-verified. The Avro converter 7.9.11 jar is SHA-256-pinned. The configured total is 4,352 MiB. Failover tuning: `scheduled.rebalance.max.delay.ms=10000` and `offset.flush.interval.ms=10000`. The image is hardened to 0 fixable HIGH/CRITICAL findings with no ignores ([docs/m03-source-connect.md](docs/m03-source-connect.md)).
 - **Verification:** On Colima, all 11 services are healthy in about 30 s and `stack-health.sh` passes all 7 checks. The connector is registered by hand. One insert per retail table, plus the heartbeat, arrives as Avro on `cdc.public.*` with key and value subjects. After `docker kill connect-1`, the task runs on a surviving worker 13–22 s later (three runs) from its stored offset, and post-failover changes arrive with no loss or duplicates. Each recorded fault fails only its own checks. Locally the image runs as non-root and trivy finds 0 fixable HIGH/CRITICAL. 100/100 CI-script Bats tests, shellcheck, actionlint, the guards, gitleaks, the compose budget and `compose config` pass. Maven verify, SpotBugs and the coverage gate pass; Java is unchanged. Remote Phase 16 must pass before owner review.
 - **Switches on CI:** Phase 12. The Connect image is built, checked as non-root and digest-pinned, then trivy-scanned.

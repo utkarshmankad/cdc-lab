@@ -129,4 +129,4 @@ Add the CDC source database, a hardened Kafka Connect image with Debezium, the t
 
 **Verification:** On Colima, `docker compose up -d --wait` brings all 11 services healthy in about 30 s with no OOM kills, and `stack-health.sh` passes all 7 checks. With the connector registered by hand, inserts into the 4 retail tables and the heartbeat arrive as Avro on `cdc.public.*` with registered subjects. After `docker kill connect-1`, the task runs on a surviving worker 13–22 s later (three runs) from its stored offset, and the post-failover changes arrive with no loss or duplicates. The image is built locally, runs as non-root and has digest-pinned bases; `trivy image` finds 0 fixable HIGH/CRITICAL issues. 100/100 CI-script Bats tests pass, as do shellcheck, actionlint, `py_compile`, the compose budget (4,352 MiB), `compose config`, the PII, forbidden-file and workflow guards, and gitleaks. Maven (JDK 21) Spotless, Checkstyle, `verify -Pintegration`, SpotBugs and the coverage gate pass; Java is unchanged. Remote Phase 16 must pass before the draft is marked ready.
 
-**PR:** pending.
+**PR:** [PR #8](https://github.com/utkarshmankad/cdc-lab/pull/8).

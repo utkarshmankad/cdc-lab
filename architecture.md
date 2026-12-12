@@ -259,3 +259,5 @@ The Prometheus JMX exporter runs as an in-process `-javaagent` (no extra contain
   The result has 0 such findings, with no `.trivyignore.yaml` entries. The trade-off is that the OS layer depends on the build date; the base stays digest-pinned, and Phase 12 rescans every build.
 - **Health design:** `stack-health.sh` gains three checks: Connect group membership through a stdlib Kafka-protocol probe (`kafka-consumer-groups` rejects `connect` groups), the Debezium plugin on each worker, and a logical-replication login on the source. Healthchecks still start no second JVM; the Connect workers use the Kafka 3.9 `GET /health` endpoint.
 - **Impact:** a connector registered by hand streams the 4 retail tables and the heartbeat as Avro to `cdc.public.*`, with registered subjects. `docker kill connect-1` moves the task to a surviving worker in about 20 s with no loss. M07 replaces hand registration with the control-plane API. Evidence: [M03 record](docs/m03-source-connect.md).
+
+**PR:** [PR #8](https://github.com/utkarshmankad/cdc-lab/pull/8).
