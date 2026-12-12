@@ -1,0 +1,18 @@
+# Time-boxed trivy suppressions (.github/ci-cd-rules.md section 5.4): each entry names one CVE,
+# its narrowest scope, the rationale, and an expiry at most 90 days after it was added. An expired
+# entry stops applying and the finding fails Phases 11/12 again.
+vulnerabilities:
+  # Added 2026-12-12 (M04), owner-approved in the M04 run.
+  - id: CVE-2026-102554
+    purls:
+      - "pkg:maven/com.google.guava/guava@33.7.1-jre"
+    paths:
+      - "**/iceberg-bundled-guava-1.12.0.jar"
+    expired_at: 2027-03-12
+    statement: >-
+      Guava <= 33.7.1 can exhaust memory when Java-deserializing crafted CompactHashMap,
+      CompactHashSet or MapMakerInternalMap streams. The only copy is the Guava 33.7.1 that Apache
+      Iceberg relocates into iceberg-bundled-guava-1.12.0.jar; 1.12.0 is the newest Iceberg release
+      (2026-09-30), so no fixed jar exists. cdc-lab never Java-deserializes untrusted data with it:
+      the REST catalog speaks JSON and the sink reads Avro. Remove this entry when an Iceberg
+      release bundles Guava >= 33.7.2.
