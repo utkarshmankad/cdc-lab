@@ -1,0 +1,6 @@
+# Only the packaged jar and its runtime classpath go into the image.
+*
+!target
+target/*
+!target/lib
+!target/cdc-sink-*.jar

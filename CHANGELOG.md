@@ -217,3 +217,68 @@ Java filenames below are relative to the control-plane-api module's com.cdclab.c
 - `.github/ci-cd-rules.md`, `architecture.md` and `CHANGELOG.md` document the decision and scope.
 
 [PR #10](https://github.com/utkarshmankad/cdc-lab/pull/10) updates the M07 checklist and verification summary in `plan.md` and links the implementation in `architecture.md` and `CHANGELOG.md`.
+
+## 2026-12-12 — M05 `cdc-sink` Bronze path, DLQ and offset discipline
+
+Add the running sink: Debezium Avro events from Kafka are appended to Iceberg Bronze, poison pills go to `cdc.dlq`, and offsets are committed only after the data is durable.
+
+| File | Change and reason |
+|---|---|
+| `docker-compose.yml` | Add the `cdc-sink` service: 512 MiB, architecture.md §7 JVM flags, the `cdc_sink_rw` account, a `/health` check, `restart: unless-stopped` and a 45 s stop grace period. |
+| `.github/workflows/ci.yml` | Phase 5 also uploads `modules/*/target/lib/*.jar`, the runtime classpath that Phase 12 copies into the sink image. No gate changes. |
+| `pom.xml` | Pin `maven-dependency-plugin` 3.11.0. |
+| `infra/iceberg-rest/pom.xml` | Bump commons-configuration2 from 2.10.1 to 2.15.1 to fix a medium advisory. |
+| `modules/cdc-sink/pom.xml` | Add Kafka, Iceberg data/Parquet/AWS, Micrometer Prometheus and minimal Hadoop dependencies. Override Parquet, lz4-java and snappy-java to versions without known fixable HIGH findings. Copy the runtime classpath to `target/lib` at package time. |
+| `modules/cdc-sink/Dockerfile` | New. Digest-pinned Temurin 21 JRE, non-root, architecture.md §7 JVM flags, JVM as PID 1. |
+| `modules/cdc-sink/.dockerignore` | New. Limits the build context to the packaged jar and its classpath. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/CdcSinkMain.java` | New. Process entry point with a graceful shutdown hook and distinct exit codes. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/CdcSinkApplication.java` | New. Wires the bootstrap, the `cdc.dlq` topic, the metrics endpoint and the loop. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/SinkConfig.java` | New. Validated environment configuration that never prints the object-store secret. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/pipeline/SinkLoop.java` | New. Micro-batch poll, process and `commitSync` loop with rewind and backoff. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/pipeline/BatchProcessor.java` | New. Sorts a batch into Bronze rows, poison pills and tombstones, and makes it durable. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/pipeline/BatchResult.java` | New. The offsets and counts of one batch. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/pipeline/Sleeper.java` | New. The replaceable backoff wait. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/bronze/CdcEnvelope.java` | New. The Bronze columns of one event. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/bronze/EnvelopeParser.java` | New. Validates and flattens a Debezium envelope. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/bronze/BronzeWriter.java` | New. The append contract. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/bronze/IcebergBronzeWriter.java` | New. One Parquet file and one Iceberg commit per table and batch. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/decode/ConfluentAvroDecoder.java` | New. Decodes the Confluent Avro wire format. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/decode/SchemaLookup.java` | New. The schema-by-ID contract. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/decode/SchemaRegistrySchemaLookup.java` | New. A cached Schema Registry REST client. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/decode/AvroJson.java` | New. Deterministic JSON for `before_json` and `after_json`. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/decode/PoisonPillException.java` | New. Marks a record that no retry can fix. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/decode/TransientSinkException.java` | New. Marks a failure to retry. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/dlq/DlqRouter.java` | New. Writes poison pills to `cdc.dlq` with bounded, sanitized metadata and a correlation ID. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/metrics/SinkMetrics.java` | New. The sink meters named in design.md. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/metrics/MetricsServer.java` | New. Serves `/metrics` and `/health`. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/lakehouse/LakehouseBootstrapMain.java` | Make `restCatalog` public so the sink reuses it. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/DebeziumAvro.java` | New. Debezium-shaped Avro fixtures. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/SinkBronzeIT.java` | New. The whole sink against Kafka, Schema Registry, MinIO and the REST catalog. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/SinkConfigTest.java` | New. Defaults, validation, secret redaction and client properties. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/bronze/EnvelopeParserTest.java` | New. Envelope parsing and rejection. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/bronze/IcebergBronzeWriterTest.java` | New. Parquet append and partitioning on `InMemoryCatalog`. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/decode/AvroJsonTest.java` | New. JSON mapping. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/decode/ConfluentAvroDecoderTest.java` | New. Wire format, corrupt data and hostile lengths. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/decode/SchemaRegistrySchemaLookupTest.java` | New. Caching and error classification. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/dlq/DlqRouterTest.java` | New. Isolation, sanitizing, bounds and failed sends. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/metrics/MetricsServerTest.java` | New. Prometheus names, health and rejected requests. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/pipeline/PipelineFixture.java` | New. An in-memory pipeline for tests. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/pipeline/BatchProcessorTest.java` | New. Per-table commits, offsets, and failures that commit nothing. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/pipeline/SinkLoopTest.java` | New. Commit order, batching, retry, rebalance and shutdown. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/pipeline/TombstoneHandlingTest.java` | New. Tombstones are skipped and counted, never sent to the DLQ. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/lakehouse/StorageTier.java` | New. The Testcontainers storage tier, extracted from `LakehouseBootstrapIT`. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/lakehouse/LakehouseBootstrapIT.java` | Use the shared `StorageTier`. Assertions are unchanged. |
+| `scripts/ci/tests/sink_config.bats` | New. Pins the sink service and image invariants. |
+| `docs/m05-sink-bronze-dlq.md` | New. Behaviour, configuration, acceptance evidence and two Tentative RCAs. |
+| `architecture.md` | Append the M05 change-log entry. |
+| `plan.md` | Tick the M05 items and mark M05 done with its PR and verification summary. |
+| `CHANGELOG.md` | Record this inventory. |
+
+**Verification:**
+- **Maven (JDK 21):** Spotless, Checkstyle and `verify -Pintegration` pass: 97 + 28 unit tests and 3 integration tests, including `SinkBronzeIT`. SpotBugs/FindSecBugs at Low finds 0. `cdc-sink` coverage is 95% lines and 91% branches.
+- **Compose:** all 16 services become healthy. A live Debezium stream landed in Bronze, verified with DuckDB. A poison pill reached the DLQ and a tombstone did not. A catalog outage drained without loss. An offset replay only added duplicates.
+- **Images and dependencies:** the sink runs as non-root. Trivy reports 0 fixable HIGH/CRITICAL for the `cdc-sink` and `iceberg-rest` images, and the dependency and license policy passes. The existing Guava suppression is the only one.
+- **CI scripts and guards:** 110/110 Bats tests, shellcheck, actionlint, the PII, forbidden-file and workflow guards, gitleaks and the compose budget (6,336 MiB, with M07) pass.
+- **Not yet done:** remote Phase 16 must pass before the draft is marked ready.
+
+**PR:** [PR #11](https://github.com/utkarshmankad/cdc-lab/pull/11).
