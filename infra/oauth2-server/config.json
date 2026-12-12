@@ -1,0 +1,53 @@
+{
+  "interactiveLogin": false,
+  "tokenCallbacks": [
+    {
+      "issuerId": "default",
+      "tokenExpiry": 900,
+      "requestMappings": [
+        {
+          "requestParam": "client_id",
+          "match": "cdc-reader",
+          "claims": {
+            "client_id": "cdc-reader",
+            "aud": [
+              "cdc-lab-control-plane"
+            ],
+            "scope": "cdc:read",
+            "roles": [
+              "ROLE_VIEWER"
+            ]
+          }
+        },
+        {
+          "requestParam": "client_id",
+          "match": "cdc-operator",
+          "claims": {
+            "client_id": "cdc-operator",
+            "aud": [
+              "cdc-lab-control-plane"
+            ],
+            "scope": "cdc:read cdc:write",
+            "roles": [
+              "ROLE_OPERATOR"
+            ]
+          }
+        },
+        {
+          "requestParam": "client_id",
+          "match": "cdc-admin",
+          "claims": {
+            "client_id": "cdc-admin",
+            "aud": [
+              "cdc-lab-control-plane"
+            ],
+            "scope": "cdc:read cdc:write cdc:admin",
+            "roles": [
+              "ROLE_ADMIN"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

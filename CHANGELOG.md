@@ -176,3 +176,44 @@ Add the lakehouse storage tier: MinIO with least-privilege accounts, the Iceberg
 - **Not yet done:** remote Phase 16 must pass before the draft is marked ready.
 
 **PR:** [PR #9](https://github.com/utkarshmankad/cdc-lab/pull/9).
+
+## 2026-12-12 — M07 database foundation (in progress)
+
+| File | Change and reason |
+|---|---|
+| `plan.md` | Mark only M07 in progress on its isolated branch. |
+| `.env.example` | Add separate synthetic application and migration credentials. |
+| `docker-compose.yml` | Supply both credentials to the control-plane database and mount its role initialization script. |
+| `infra/postgres-control-plane/02-api-roles.sh` | Create separate runtime and migration roles after catalog isolation. |
+| `modules/control-plane-api/src/main/resources/db/migration/V1__control_plane.sql` | Add seven domain tables, cursor and retention indexes, uniqueness constraints and runtime DML grants. |
+| `modules/control-plane-api/src/test/scripts/check-baseline.sh` | Exercise the SQL and grants on a disposable instance of the pinned PostgreSQL image. |
+| `architecture.md` | Document ownership, isolation and existing-volume setup. |
+| `CHANGELOG.md` | Record this checkpoint and its verification scope. |
+
+ShellCheck, Compose configuration and the direct PostgreSQL 16.16 baseline check passed. Flyway startup, API tests, contracts and full CI remain pending. No PR yet.
+
+### 2026-12-12 — M07 API and contract verification
+
+Java filenames below are relative to the control-plane-api module's com.cdclab.controlplane package in the main or test source tree.
+
+| Files | Change |
+| --- | --- |
+| `pom.xml`, `modules/control-plane-api/pom.xml` | Build the Boot module, package the application and run integration, contract and coverage checks. |
+| `.env.example`, `docker-compose.yml`, `infra/oauth2-server/config.json`, `modules/control-plane-api/Dockerfile` | Add a sample cursor key, local client profiles, bounded services and a non-root API image. |
+| `ControlPlaneApplication.java`, `SecurityConfig.java`, `src/main/resources/application.properties` | Start the API, configure migration and runtime connections, validate tokens and enforce scopes. |
+| `ApiErrors.java`, `ApiFailure.java`, `src/main/resources/logback-spring.xml` | Return shared error envelopes with sanitized request logs. |
+| `Sources.java`, `CollectionPage.java`, `CursorCodec.java` | Read sources with bounded pagination and signed cursors. |
+| `IdempotencyService.java` | Claim, replay and expire client-scoped requests. |
+| `ApiContract.java`, `contracts/openapi.yaml`, `scripts/ci/openapi-parity.sh` | Publish and compare the API and error catalogue. |
+| `modules/control-plane-api/spotbugs-exclude.xml` | Document endpoint inventory and UUID-only header handling at method scope. |
+| `CursorCodecTest.java`, `ScopeAuthorizationTest.java`, `IdempotencyServiceTest.java`, `ControlPlaneContractIT.java` | Test cursor integrity, authorization, hashing, live HTTP, database behavior and generated contracts. |
+| `.github/ci-cd-rules.md`, `testing.md` | Record the approved Phase 8 rollout. |
+| `architecture.md`, `docs/m07-control-plane.md`, `CHANGELOG.md` | Record runtime decisions, usage, test evidence, diagnoses and file changes. |
+
+### 2026-12-12 — M07 license review
+
+- `config/dependency-license-exceptions.json` records the owner-approved EPL-2.0 selections for Logback 1.6.6 and Jakarta Annotation API 3.0.0 until 2027-03-11.
+- `scripts/ci/tests/dependency_policy_test.py` checks the approved manifests, other paths, version drift and expiry.
+- `.github/ci-cd-rules.md`, `architecture.md` and `CHANGELOG.md` document the decision and scope.
+
+[PR #10](https://github.com/utkarshmankad/cdc-lab/pull/10) updates the M07 checklist and verification summary in `plan.md` and links the implementation in `architecture.md` and `CHANGELOG.md`.

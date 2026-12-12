@@ -1,0 +1,9 @@
+<configuration>
+ <appender name="REQUEST" class="com.cdclab.observability.RingBufferAppender"/>
+ <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+  <encoder class="ch.qos.logback.core.encoder.LayoutWrappingEncoder">
+   <layout class="com.cdclab.observability.SanitizingLayout"/>
+  </encoder>
+ </appender>
+ <root level="INFO"><appender-ref ref="REQUEST"/><appender-ref ref="CONSOLE"/></root>
+</configuration>

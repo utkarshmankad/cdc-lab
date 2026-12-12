@@ -274,3 +274,23 @@ The Prometheus JMX exporter runs as an in-process `-javaagent` (no extra contain
 - **Impact:** the configured total is 5,248 MiB across 15 services. Phase 11 now also resolves `infra/*/pom.xml` before scanning. Evidence and Tentative RCAs: [M04 record](docs/m04-iceberg-lakehouse.md).
 
 **PR:** [PR #9](https://github.com/utkarshmankad/cdc-lab/pull/9).
+
+### 2026-12-12 — M07 control-plane database foundation (in progress)
+
+The API uses the existing control_plane database on postgres-control-plane. A separate cp_flyway role creates the seven domain tables and indexes in database.md §4. Explicit grants give cp_app_user DML on those tables only, keeping Flyway history and catalog data outside its permissions. The two roles add no containers or memory reservations. The new initialization script runs after catalog setup. For an existing M04 volume, set both new passwords in .env, recreate the database container with its volume intact and run the new role script once before migrating.
+
+The isolated PostgreSQL 16.16 check applied the baseline SQL directly and verified schema privileges, database isolation, client-scoped keys and 24-hour retention. Flyway application startup and the API acceptance checks remain pending. No PR has been opened.
+
+### 2026-12-12 — M07 API runtime and contracts
+
+Spring Boot 4 runs on Java 21 with a 384 MiB limit. The 192 MiB local OAuth server issues short-lived reader, operator and admin tokens. The API validates RS256 via JWKS, issuer, audience, lifetime, client, role and scope. Both host ports bind to loopback. Compose now reserves 5,824 MiB across 17 services.
+
+Flyway applies the baseline with the migration role. The runtime role reads sources in descending creation-time and UUID order using authenticated cursors. The shared error handler uses the bounded, sanitized request buffer. PostgreSQL stores client-scoped idempotency claims for 24 hours with hourly cleanup. M08 will use these claims for lifecycle mutations.
+
+The owner approved activating Phase 8 OpenAPI parity and full error-code equality in M07 and adding all seven endpoint-based Avro modes in M09. See the [verification and operating notes](docs/m07-control-plane.md).
+
+### 2026-12-12 — M07 dependency review
+
+The owner selected EPL-2.0 for Logback classic and core 1.6.6 in the API module and Jakarta Annotation API 3.0.0 in the API and parent POMs. Phase 11 requires a fresh review on 2027-03-11 or a version change. The API image scan reported zero fixable high or critical vulnerabilities in Alpine and the packaged application.
+
+M07 implementation and verification are recorded in [PR #10](https://github.com/utkarshmankad/cdc-lab/pull/10).
