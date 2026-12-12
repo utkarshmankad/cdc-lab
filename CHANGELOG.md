@@ -451,3 +451,5 @@ Add the observability stack: metrics from every service, the three mandatory ale
 - **Compose:** from empty volumes all 22 core containers are healthy and all 19 targets are up. One outage fired and resolved all three alerts, and the API stored each once per state.
 - **CI scripts and guards:** 121/121 Bats tests, shellcheck, actionlint, promtool, amtool, the PII, forbidden-file and workflow guards, gitleaks and the compose budget (7,296 MiB) pass.
 - **Images:** Trivy reports 0 fixable HIGH/CRITICAL findings for the two rebuilt project images. Third-party images are listed in [docs/m10-observability.md](docs/m10-observability.md).
+
+**PR:** [PR #15](https://github.com/utkarshmankad/cdc-lab/pull/15).

@@ -374,3 +374,5 @@ Both M08 decisions and their verification are included in [PR #12](https://githu
 - **Memory:** limits are those of §7. The configured total is 7,296 MiB across 23 services: 7,168 MiB for the 22 core containers and 128 MiB for the one-shot `minio-bootstrap`. With `traffic-generator` (M12) it will be 7,424 MiB, below the 8,192 MiB ceiling.
 - **Fix in the alert history:** Alertmanager sends the zero time `0001-01-01` as the end of a firing alert. The API now stores no end time for it.
 - **Impact:** all 19 scrape targets are up; pausing the connector fires and resolves `CdcConnectorDown`. Evidence: [M10 record](docs/m10-observability.md).
+
+**PR:** [PR #15](https://github.com/utkarshmankad/cdc-lab/pull/15).
