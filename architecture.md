@@ -211,3 +211,25 @@ The Prometheus JMX exporter runs as an in-process `-javaagent` (no extra contain
 - **Operational impact:** See [M01 usage and diagnostic record](docs/m01-observability.md). The owner reviews and merges the milestone PR after CI; later milestones consume this library and the recorded baselines.
 
 **PR:** [PR #6](https://github.com/utkarshmankad/cdc-lab/pull/6).
+
+### 2026-12-12 — M02 HA Kafka layer and staged Connect topology rule
+- **Decision:** Implement the streaming layer with Confluent Platform **7.9.11**. It is the newest 7.x patch: no 7.9.12 tag exists on Docker Hub at selection. Each image is pinned by its multi-arch index digest:
+  - `cp-zookeeper@sha256:b0ea0b15…31b5`
+  - `cp-kafka@sha256:f7a89f29…0305`
+  - `cp-schema-registry@sha256:559d7ad1…597e`
+
+  The full digests are in `docker-compose.yml`. Memory limits and JVM flags are exactly those of §7. Kafka safety settings follow §5 and specs.md §3.2. No host ports are published, and the `cdc-net` network and container names are fixed.
+- **Owner-approved gate clarification:** Phase 3 previously required three `connect-N` services in every Compose file. Connect is delivered by M03, so M02 could never pass. The owner chose a marker-keyed rule.
+  - ZooKeeper ×3, Kafka ×3, the budget, the Kafka safety settings and the JVM bounds apply from M02.
+  - Connect ×3 is required once `infra/kafka-connect/Dockerfile` exists, or once any `connect-N` service is declared. A partial tier always fails.
+  - Phase 1 treats that Dockerfile as a one-way marker.
+
+  The HA topology lock in AGENTS.md §3.1 is unchanged: no replica count is lowered, and the Connect requirement only starts when the Connect tier is introduced.
+- **Health design:** readiness checks avoid a second JVM in memory-capped containers.
+  - ZooKeeper must report `srvr` mode leader or follower.
+  - Each broker must answer a raw `ApiVersions` request.
+  - Schema Registry must return 200 for `/subjects`.
+
+  `scripts/ci/stack-health.sh` runs its JVM tools in a short-lived container from the broker image on `cdc-net`.
+- **Deferred:** the JMX exporter agent and the ZooKeeper Prometheus metrics provider are configured with Prometheus in M10.
+- **Impact:** the configured total is 2,432 MiB, well within the 8,192 MiB ceiling. Losing one broker kept an `acks=all` produce/consume round trip lossless, and so did losing one ZooKeeper node and one broker together. Evidence: [M02 HA Kafka record](docs/m02-kafka-ha.md).
