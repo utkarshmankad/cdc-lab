@@ -410,3 +410,5 @@ Both M08 decisions and their verification are included in [PR #12](https://githu
 Phase 14 runs the same `scripts/ci/smoke.sh` on Colima and GitHub Actions. CI loads the images scanned by Phase 12. The harness starts all 22 core services without rebuilding them and uses the existing stack health probes. It checks service health, restarts, OOM state and total Docker memory before registration and after the end-to-end checks.
 
 A short-lived DuckDB 2.0.1 CLI uses the broker image as a Linux runtime on `cdc-net`. The harness verifies the release checksum before extraction, passes the read-only MinIO credential by environment and queries the REST catalog. This keeps storage ports internal and adds no persistent service. New UUIDs distinguish each run. Bronze may contain redeliveries and Silver must have exactly one live row per key.
+
+[PR #19](https://github.com/utkarshmankad/cdc-lab/pull/19) records M11. The clean Colima test verified all eight tables within 9.46 seconds.
