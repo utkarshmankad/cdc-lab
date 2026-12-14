@@ -521,3 +521,16 @@ Add the observability stack: metrics from every service, the three mandatory ale
 - **Image:** Trivy reports 0 fixable HIGH/CRITICAL findings for `cdc-sink`.
 
 **PR:** [PR #18](https://github.com/utkarshmankad/cdc-lab/pull/18).
+
+## 2026-12-14 — M11 Phase 14 smoke test
+
+- `scripts/ci/smoke.sh` starts the complete Compose topology from built images, forces live stack probes and activates the existing Phase 14 marker on PR and scheduled runs.
+- `scripts/ci/lib/smoke.py` verifies health, memory, OAuth roles, registration, task assignment, PostgreSQL writes, Iceberg commits and the observability endpoints. It pins and verifies the DuckDB Linux CLI for amd64 and arm64.
+- `scripts/ci/tests/smoke.bats` checks memory limits, missing or restarted services, OOM kills, target completeness, archive integrity, fixture identity and query results.
+- `README.md` documents local execution and retained data. `architecture.md` explains the isolated read-only probe. `plan.md` tracks M11. This `CHANGELOG.md` entry records the implementation and verification.
+
+**Tentative RCA, token acquisition.** Both client requests returned 401 with no secret field. In a paired probe, adding the synthetic client secret yielded a token and a successful authenticated read for both roles. Confidence is high that the mock issuer requires the field. The harness now follows the README client format.
+
+**Tentative RCA, false timeout.** DuckDB printed a boolean from secret creation and all eight table names. The original count included that extra line. Confidence is high because the captured responses contained every name. The harness now checks membership of each expected result. Regression tests cover extra lines, duplicates and absent tables.
+
+**Post-fix verification.** The repeat run matched all eight tables in 3.55 s. A clean Colima run with fresh volumes and a cold CLI cache matched the new UUIDs in 9.46 s. It measured 3,698.26 and 4,067.58 MiB for 22 healthy services with zero restarts or OOM kills. All 19 Prometheus targets were up and both Grafana requests passed. Local checks passed for 129 Bats cases, 223 unit tests, 16 integration tests, static analysis, merged coverage, the contracts profile, OpenAPI parity (23 error codes), ShellCheck, workflow lint, repository guards and the Compose budget.

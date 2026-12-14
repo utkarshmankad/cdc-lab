@@ -369,7 +369,7 @@ M04 and M07 depend only on M03, so they may proceed in parallel. M10 needs both 
 ## Stage 6 — End-to-end verification
 
 ### M11 — Smoke test (Phase 14)
-- **Status:** PENDING
+- **Status:** IN_PROGRESS
 - **Depends on:** M10
 - **Branch:** `feat/m11-smoke-test`
 - **Sub-milestones:**
