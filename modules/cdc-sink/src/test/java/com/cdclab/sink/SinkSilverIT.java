@@ -20,6 +20,7 @@ import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 import org.apache.avro.generic.GenericRecord;
 import org.apache.iceberg.Snapshot;
 import org.apache.iceberg.catalog.TableIdentifier;
@@ -162,19 +163,34 @@ class SinkSilverIT {
     compactionKeepsTheStateThatDuckDbReads(state);
   }
 
-  /** Every table gets its turn once the sink has committed as many batches as there are tables. */
+  /** D17 can defer a table during the shared pause even when its turn has arrived. */
   private static void compactionKeepsTheStateThatDuckDbReads(List<String> state) throws Exception {
     assertThat(silverDeleteFiles()).isPositive();
     SinkConfig compacting = stack.config(TOPICS, Map.of("CDC_SINK_COMPACTION_MIN_FILES", "2"));
     try (CdcSinkApplication sink = CdcSinkApplication.start(compacting, "it-3")) {
-      for (int beat = 1; beat <= 12; beat++) {
-        send(CDC_HEARTBEAT, "u", 2_000 + beat, null, CDC_HEARTBEAT.row(1, T2, 42L));
-        awaitCommitted();
-      }
-      String metrics = stack.get("http://localhost:" + sink.metricsPort() + "/metrics");
-      assertThat(metrics)
-          .containsPattern(
-              "cdc_sink_iceberg_files\\{[^}]*content=\"delete\"[^}]*retail_silver.products\"} 0\\.0")
+      String endpoint = "http://localhost:" + sink.metricsPort() + "/metrics";
+      Pattern compacted =
+          Pattern.compile(
+              "cdc_sink_iceberg_files\\{[^}]*content=\"delete\"[^}]*retail_silver.products\"} 0\\.0");
+      SinkStack.await(
+          "Silver products compaction",
+          () -> {
+            int sent = PRODUCED.get(CDC_HEARTBEAT);
+            if (stack.committed(CDC_HEARTBEAT.topic()) != sent) {
+              return false;
+            }
+            String sample = stack.get(endpoint);
+            assertThat(sample).doesNotContain("cdc_sink_maintenance_failures_total{");
+            if (compacted.matcher(sample).find()) {
+              return true;
+            }
+            // Maintenance runs after offset commit and only on nonempty batches.
+            send(CDC_HEARTBEAT, "u", 2_000L + sent, null, CDC_HEARTBEAT.row(1, T2, 42L));
+            return false;
+          });
+      assertThat(silverDeleteFiles()).isZero();
+      assertThat(stack.get(endpoint))
+          .containsPattern(compacted)
           .contains("process_start_time_seconds")
           .doesNotContain("cdc_sink_maintenance_failures_total{");
 
