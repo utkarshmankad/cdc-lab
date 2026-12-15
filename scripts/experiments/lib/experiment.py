@@ -181,10 +181,19 @@ def prime():
 
 
 class Load:
-    """Continuous retail load of 60 events/s from the traffic-generator service."""
+    """Continuous retail load of 60 events/s from the traffic-generator service.
 
-    def __init__(self):
+    The generator gives up when one commit stalls for more than a second, because Phase 15 needs an
+    exact rate. The WAL ballast can stall a slow disk for longer. The load then starts again, at most
+    MAX_RESTARTS times, and the summary reports it. Any other exit fails the experiment.
+    """
+
+    MAX_RESTARTS = 3
+
+    def __init__(self, summary):
         self.container = None
+        self.summary = summary
+        summary["load_restarts"] = 0
 
     @staticmethod
     def recreate():
@@ -203,9 +212,21 @@ class Load:
         log("Load running")
 
     def check(self):
-        if self.container and smoke.docker("inspect", "--format", "{{.State.Status}}",
-                                           self.container) != "running":
-            raise RuntimeError("the traffic generator exited during the experiment")
+        if not self.container or smoke.docker("inspect", "--format", "{{.State.Status}}",
+                                              self.container) == "running":
+            return
+        tail = self.output()
+        if ("missed its pacing deadline" not in tail
+                or self.summary["load_restarts"] >= self.MAX_RESTARTS):
+            raise RuntimeError(f"the traffic generator exited:\n{tail}")
+        self.summary["load_restarts"] += 1
+        log("The source stalled for more than a second and ended the load; starting it again")
+        self.start()
+
+    def output(self):
+        # The stack trace is on stderr, which smoke.docker does not capture.
+        return subprocess.run(["docker", "logs", "--tail", "15", self.container], check=True, text=True,
+                              timeout=10, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout
 
     def stop(self):
         """Stop writing. An idle generator stays, and no transaction is left in the source."""

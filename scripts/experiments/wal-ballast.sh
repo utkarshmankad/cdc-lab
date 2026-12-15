@@ -38,6 +38,7 @@ WITH filler AS MATERIALIZED (
 INSERT INTO wal_ballast (filler) SELECT text FROM filler, generate_series(1, 4096);
 DELETE FROM wal_ballast;
 SQL
+  sleep 1 # Spread the writes: a burst stalls the checkpoints, and with them the load, on a slow disk.
 done
 echo "wal-ballast: the target was not reached; is the connector paused?" >&2
 exit 1

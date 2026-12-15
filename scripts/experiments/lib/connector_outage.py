@@ -66,7 +66,7 @@ def resolve(paused, resumed, summary):
 def run():
     source, duckdb = lab.prepare()
     record = lab.Recording("connector_outage", source)
-    load = lab.Load()
+    load = lab.Load(record.summary)
     status = "FAILED"
     try:
         start, _ = lab.offsets()

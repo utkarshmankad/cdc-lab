@@ -113,6 +113,7 @@ Automated scripts in `scripts/experiments/` verify all 5 failure experiments fro
 - **Zero offset loss:** committed offsets never move backwards, and Bronze holds every Kafka offset produced since the start of the experiment. Redelivered copies are allowed and reported.
 - **Zero data loss and no duplicates:** after the load has stopped, Silver equals `postgres-source` by key and by the changing columns of all four retail tables, every key occurs once, and three rows deleted during the outage are soft-deleted.
 - **Lag:** must grow by at least 1,800 records in the 60 s sink outage, return to its level from before the outage while the load continues, and fall below 50 after the load has stopped.
+- **Load:** 60 changes/s. If the source stalls for more than a second (possible on a slow disk while the ballast is written), the generator aborts and the script starts it again, at most three times; `load_restarts` in the recorded summary reports it.
 - **Always:** the DLQ stays empty, no container restarts or is OOM-killed, and total memory stays within 8,192 MiB.
 
 ### Phase 8 rollout approved on 2026-12-12

@@ -65,7 +65,7 @@ def recover(load, committed, steady, summary):
 def run():
     source, duckdb = lab.prepare()
     record = lab.Recording("sink_outage", source)
-    load = lab.Load()
+    load = lab.Load(record.summary)
     status = "FAILED"
     try:
         start, _ = lab.offsets()

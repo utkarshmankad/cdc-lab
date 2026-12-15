@@ -95,6 +95,32 @@ lab.monotonic(before, {key: value + 1 for key, value in before.items()})
 rejects(lab.monotonic, before, {**before, ("cdc.public.orders", 1): 2})'
 }
 
+@test "the load restarts only after a pacing abort and a bounded number of times" {
+  probe '
+class Fake(lab.Load):
+    text = "Workload missed its pacing deadline"
+    def start(self):
+        self.container = "next"
+    def output(self):
+        return self.text
+state = "running"
+lab.smoke.docker = lambda *args, **kwargs: state
+summary = {}
+load = Fake(summary)
+load.check()  # Not started yet.
+load.start()
+load.check()
+assert summary == {"load_restarts": 0}
+state = "exited"
+for _ in range(3):
+    load.check()
+assert summary == {"load_restarts": 3}
+rejects(load.check)
+summary["load_restarts"] = 0
+load.text = "Retail workload transaction failed"
+rejects(load.check)'
+}
+
 # docker stub: answers the retained bytes of the slot and adds 100 bytes per batch.
 ballast() { # retained bytes (empty: no slot), target
   mkdir -p "$BATS_TEST_TMPDIR/bin"
@@ -107,7 +133,8 @@ case "$query" in
   *) exit 9 ;;
 esac
 STUB
-  chmod +x "$BATS_TEST_TMPDIR/bin/docker"
+  printf '#!/bin/sh\n' >"$BATS_TEST_TMPDIR/bin/sleep"
+  chmod +x "$BATS_TEST_TMPDIR/bin/docker" "$BATS_TEST_TMPDIR/bin/sleep"
   echo "$1" >"$BATS_TEST_TMPDIR/wal"
   STUB_DIR="$BATS_TEST_TMPDIR" PATH="$BATS_TEST_TMPDIR/bin:$PATH" \
     "$REPO_ROOT/scripts/experiments/wal-ballast.sh" "$2"
