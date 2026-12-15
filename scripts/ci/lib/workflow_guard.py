@@ -164,8 +164,10 @@ def check_ci_structure(path: str, doc: dict) -> list[str]:
             if "always()" in condition:
                 errors.append(f"{where}: always() is only allowed on phase 16")
     nightly = jobs.get("nightly-experiments")
-    if nightly is not None and "schedule" not in str(nightly.get("if", "")):
-        errors.append(f"{path}:nightly-experiments: must be limited to the schedule event")
+    if nightly is not None:
+        events = set(re.findall(r"github\.event_name == '(\w+)'", str(nightly.get("if", ""))))
+        if events != {"schedule", "workflow_dispatch"}:
+            errors.append(f"{path}:nightly-experiments: must run on schedule and workflow_dispatch only (section 6)")
     return errors
 
 

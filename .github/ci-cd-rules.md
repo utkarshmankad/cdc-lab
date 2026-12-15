@@ -11,7 +11,7 @@ This file is the canonical definition of the **16-phase CI/CD pipeline** require
 | `pull_request` → `main` | All 16 phases, subject to the applicability matrix (§3) | **Yes** |
 | `push` → `main` (post-merge) | All 16 phases¹ | **No**: every phase runs |
 | `schedule` (nightly, 02:00 UTC) | All 16 phases¹ + 5 failure experiments (§6) | **No** |
-| `workflow_dispatch` | All 16 phases¹ | **No** |
+| `workflow_dispatch` | All 16 phases¹ + the failure experiments, in 1 or 3 consecutive rounds (§6) | **No** |
 
 ¹ Phase 2 (PR hygiene) has no PR to inspect on these events. Phase 1 marks it `not-applicable` with reason `non-pr-event`, so the gate accepts its `skipped` result (§2). No other phase may use this reason.
 
@@ -156,7 +156,7 @@ The pipeline is implemented as **one** workflow, `.github/workflows/ci.yml`, con
 | `phase-16-ci-gate` | `Phase 16 / CI gate` | 1–15, `if: always()` |
 
 - Every job 2–15 reads Phase 1's `applicable` output in its job-level `if:`; no other `if:` may skip a phase (§5.1).
-- The nightly failure experiments (§6) run in a separate job, `nightly-experiments`, in the same workflow with `if: github.event_name == 'schedule'`. It is **not** one of the 16 phases and is **not** in Phase 16's `needs:`.
+- The nightly failure experiments (§6) run in a separate job, `nightly-experiments`, in the same workflow. Its `if:` admits only the `schedule` and `workflow_dispatch` events, which `workflow-guard.sh` checks. It is **not** one of the 16 phases and is **not** in Phase 16's `needs:`.
 - Build outputs needed downstream (Phase 5 jars, Phase 6/7 JaCoCo exec files, Phase 12 images) pass between jobs via `actions/upload-artifact` / `actions/download-artifact` (images as `docker save` tarballs), subject to §5.3 redaction and 7-day expiry.
 - `ci.yml` with all 16 jobs is delivered by milestone **M00** ([branching.md §0](../branching.md)); jobs 4–15 contain their real commands from M00 onward and report `not-applicable` (`no-maven-project` / `no-compose-stack`) until M01 delivers `pom.xml` and `docker-compose.yml`.
 
@@ -208,6 +208,11 @@ In addition to all 16 phases (no path filtering), the nightly run starts `traffi
 `connector-outage.sh`, `worker-crash.sh`, `schema-evolution.sh`, `incremental-snapshot.sh`, `sink-outage.sh`.
 
 - Experiments are **not** a PR merge gate (runtime and fault injection make them unsuitable per-PR), but a nightly failure automatically opens a GitHub issue labelled `ci-nightly-failure` (`issues: write` on that job only).
+- **Manual runs** (owner-approved 2026-12-15, M13): `workflow_dispatch` runs the same job on any branch, so a milestone can prove its experiments on hosted runners before it is merged. The input `experiment_rounds` (`1` or `3`) repeats each experiment in a row; the nightly run always uses 1. A failed manual run opens no issue, because it says nothing about `main`.
+  ```bash
+  gh workflow run ci.yml --ref <branch> -f experiment_rounds=3
+  ```
+- The redacted Compose logs of the job are uploaded as `experiment-logs`.
 - An open `ci-nightly-failure` issue blocks the next release tag (§5 of [branching.md](../branching.md)) until it is resolved.
 
 ---
