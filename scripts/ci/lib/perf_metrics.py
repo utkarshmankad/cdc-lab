@@ -7,11 +7,12 @@ from uuid import uuid4
 
 import smoke
 
+# Key and compared values of each table. The expressions mean the same in PostgreSQL and DuckDB.
 TABLES = {
-    "products": ("product_id", "price_cents"),
-    "orders": ("order_id", "total_cents"),
-    "order_items": ("order_item_id", "unit_price_cents"),
-    "price_changes": ("price_change_id", "new_price_cents"),
+    "products": ("product_id", "price_cents||':'||stock_qty"),
+    "orders": ("order_id", "total_cents||':'||status"),
+    "order_items": ("order_item_id", "unit_price_cents||':'||quantity"),
+    "price_changes": ("price_change_id", "old_price_cents||':'||new_price_cents"),
 }
 TOPICS = {f"cdc.public.{table}" for table in (*TABLES, "cdc_heartbeat")}
 
@@ -60,9 +61,13 @@ def offsets(text):
     return sum(lag.values())
 
 
+def exporter():
+    return smoke.docker("exec", "kafka-exporter", "wget", "-qO-",
+                        "http://127.0.0.1:9308/metrics", timeout=8)
+
+
 def lag_now():
-    return offsets(smoke.docker("exec", "kafka-exporter", "wget", "-qO-",
-                                "http://127.0.0.1:9308/metrics", timeout=8))
+    return offsets(exporter())
 
 
 def postgres(sql):
@@ -95,9 +100,9 @@ COMMIT;
 
 def source_rows():
     sql = " UNION ALL ".join(
-        f"SELECT '{table}',{key},{amount} FROM {table}" for table, (key, amount) in TABLES.items())
+        f"SELECT '{table}',{key},{values} FROM {table}" for table, (key, values) in TABLES.items())
     raw = postgres(sql + ";")
-    return {(table, key): int(value) for table, key, value in
+    return {(table, key): value for table, key, value in
             (line.split("|") for line in raw.splitlines())}
 
 
@@ -106,35 +111,35 @@ def compare(source, deleted, rows):
     for line in rows:
         if line == "true":  # DuckDB CREATE SECRET status
             continue
-        table, key, amount, flag, lsn = line.split(",")
+        table, key, values, flag, lsn = line.split(",")
         pk = table, key
         if pk in live or pk in retained or int(lsn) <= 0:
             raise RuntimeError(f"duplicate Silver key or invalid LSN in {table}")
         if flag == "true":
             retained.add(pk)
         elif flag == "false":
-            live[pk] = int(amount)
+            live[pk] = values
         else:
             raise RuntimeError("missing Silver deletion flag")
     if not deleted.issubset(retained):
         raise RuntimeError("missing Silver soft deletes")
     if live != source or {table for table, _ in live} != set(TABLES):
-        raise RuntimeError(f"key or monetary value mismatch: source={len(source)} Silver={len(live)}")
+        raise RuntimeError(f"key or value mismatch: source={len(source)} Silver={len(live)}")
     print(f"DuckDB parity: {len(live)} live rows, {len(deleted)} verified deletions", flush=True)
 
 
 def parity(duckdb, deleted):
     command, setup, env = duckdb
     sql = " UNION ALL ".join(
-        f"SELECT '{table}',{key},{amount},is_deleted,source_lsn FROM lake.retail_silver.{table}"
-        for table, (key, amount) in TABLES.items())
+        f"SELECT '{table}',{key},{values},is_deleted,source_lsn FROM lake.retail_silver.{table}"
+        for table, (key, values) in TABLES.items())
     source = source_rows()
     deadline = time.monotonic() + 60
     while True:
         rows = smoke.docker(*command, env=env, data=setup + sql + ";\n").splitlines()
         try:
             compare(source, deleted, rows)
-            return
+            return len(source)
         except RuntimeError:
             # A final source transaction may still be in a Silver commit.
             if time.monotonic() >= deadline:
