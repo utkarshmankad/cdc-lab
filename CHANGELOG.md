@@ -561,3 +561,5 @@ Add the observability stack: metrics from every service, the three mandatory ale
 - `scripts/experiments/perf-flash-sale.sh` activates Phase 15 and runs `scripts/ci/lib/flash_sale.py` with a fixed 36,000 paced burst. `RetailWorkloadModelTest.java` verifies the fivefold rate, operation mix and total.
 
 **Fresh Colima acceptance.** The generator completed 45,500 measured changes in 300 seconds. Baseline p95 freshness was 2.837 s. Lag fell to 48 records after 3.37 s of cooldown. API p95 was 13.956 ms. DuckDB matched 36,853 live rows by key and monetary value plus three soft deletes. The DLQ remained empty. Across 23 services peak sampled usage was 4,937.11 MiB with no restarts or OOM kills. All 226 unit tests, 17 integration tests, 133 Bats tests, static analysis, four coverage gates and OpenAPI parity passed. The generator covered 118/128 lines and 20/20 branches.
+
+[PR #20](https://github.com/utkarshmankad/cdc-lab/pull/20) records the M12 checklist in `plan.md` and the PR references in `architecture.md` and `CHANGELOG.md`.

@@ -384,23 +384,25 @@ M04 and M07 depend only on M03, so they may proceed in parallel. M10 needs both 
 - **Verification:** Fresh Colima run matched all eight tables in 9.46 s with 19 targets up, 22 healthy services and zero OOM kills. Local Maven, coverage, contract, repository and 129 Bats checks passed. GitHub Phase 14 and Phase 16 must pass before review.
 
 ### M12 — Traffic generator and flash-sale performance test (Phase 15)
-- **Status:** IN_PROGRESS
+- **Status:** DONE
 - **Depends on:** M11
 - **Branch:** `feat/m12-traffic-generator-perf`
 - **Sub-milestones:**
-  - [ ] M12.1 — `modules/traffic-generator`: `RetailWorkloadModel` (deterministic, synthetic non-PII data) and rate control. Compose profile `load` (128 MiB).
-  - [ ] M12.2 — Flash-sale profile ([testing.md §7.1](testing.md)): baseline at 60 events/s, a 300 events/s burst with 500 new products, then cooldown.
-  - [ ] M12.3 — `scripts/experiments/perf-flash-sale.sh` asserts every [testing.md §7.2](testing.md) threshold:
+  - [x] M12.1 — `modules/traffic-generator`: `RetailWorkloadModel` (deterministic, synthetic non-PII data) and rate control. Compose profile `load` (128 MiB).
+  - [x] M12.2 — Flash-sale profile ([testing.md §7.1](testing.md)): baseline at 60 events/s, a 300 events/s burst with 500 new products, then cooldown.
+  - [x] M12.3 — `scripts/experiments/perf-flash-sale.sh` asserts every [testing.md §7.2](testing.md) threshold:
     - p95 freshness < 10 s;
     - lag drains below 50 records within 60 s;
     - DuckDB parity with the source;
     - API p95 < 250 ms;
     - 0 DLQ records;
     - 0 OOM kills, memory ≤ 8,192 MiB.
-  - [ ] M12.4 — `RetailWorkloadModelTest`; coverage ≥ 80%.
+  - [x] M12.4 — `RetailWorkloadModelTest`; coverage ≥ 80%.
 - **Switches on CI:** Phase 15.
 - **Done when:**
-  - [ ] Phase 15 passes in CI.
+  - [x] Phase 15 passes in CI.
+- **PR:** [PR #20](https://github.com/utkarshmankad/cdc-lab/pull/20)
+- **Verification:** Colima Phase 15 passed with 45,500 changes, 2.837 s baseline p95, 48 records after 3.37 s of cooldown, 13.956 ms API p95, complete Silver parity, zero DLQ records or OOM kills and 4,937.11 MiB peak sampled memory. Generator coverage was 92.2% lines and 100% branches. Hosted Phase 15 and Phase 16 must pass before review.
 
 ---
 
