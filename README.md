@@ -86,6 +86,19 @@ cp .env.example .env
 mvn clean verify -DskipITs
 ```
 
+### Run the Phase 14 smoke test
+
+After Step 2, use a fresh, isolated Docker environment with Linux amd64 or arm64 containers, Python 3.10+ and curl. Run these commands in place of steps 3 and 4.
+
+```bash
+docker compose build
+scripts/ci/smoke.sh
+```
+
+The test starts the full stack with the built images, registers `retail-pg-source` and inserts four synthetic rows. It caches the checksum-verified DuckDB 2.0.1 CLI and extensions under `target/smoke`. The first run needs access to GitHub releases and DuckDB extensions. The 30-second data check starts after the source transaction commits.
+
+The stack stays up for inspection. Repeat runs within the API idempotency window reuse the registration and write fresh UUIDs. A conflicting registration fails the test. Use `docker compose down` to stop the local stack and retain its volumes.
+
 ### Step 3: Launch the 22-Container HA Stack
 ```bash
 docker compose up -d

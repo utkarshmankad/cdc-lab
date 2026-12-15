@@ -521,3 +521,26 @@ Add the observability stack: metrics from every service, the three mandatory ale
 - **Image:** Trivy reports 0 fixable HIGH/CRITICAL findings for `cdc-sink`.
 
 **PR:** [PR #18](https://github.com/utkarshmankad/cdc-lab/pull/18).
+
+## 2026-12-14 — M11 Phase 14 smoke test
+
+- `scripts/ci/smoke.sh` starts the complete Compose topology from built images, forces live stack probes and activates the existing Phase 14 marker on PR and scheduled runs.
+- `scripts/ci/lib/smoke.py` verifies health, memory, OAuth roles, registration, task assignment, PostgreSQL writes, Iceberg commits and the observability endpoints. It pins and verifies the DuckDB Linux CLI for amd64 and arm64.
+- `scripts/ci/tests/smoke.bats` checks memory limits, missing or restarted services, OOM kills, target completeness, archive integrity, fixture identity and query results.
+- `README.md` documents local execution and retained data. `architecture.md` explains the isolated read-only probe. `plan.md` tracks M11. This `CHANGELOG.md` entry records the implementation and verification.
+
+**Tentative RCA, token acquisition.** Both client requests returned 401 with no secret field. In a paired probe, adding the synthetic client secret yielded a token and a successful authenticated read for both roles. Confidence is high that the mock issuer requires the field. The harness now follows the README client format.
+
+**Tentative RCA, false timeout.** DuckDB printed a boolean from secret creation and all eight table names. The original count included that extra line. Confidence is high because the captured responses contained every name. The harness now checks membership of each expected result. Regression tests cover extra lines, duplicates and absent tables.
+
+**Post-fix verification.** The repeat run matched all eight tables in 3.55 s. A clean Colima run with fresh volumes and a cold CLI cache matched the new UUIDs in 9.46 s. It measured 3,698.26 and 4,067.58 MiB for 22 healthy services with zero restarts or OOM kills. All 19 Prometheus targets were up and both Grafana requests passed. Local checks passed for 129 Bats cases, 223 unit tests, 16 integration tests, static analysis, merged coverage, the contracts profile, OpenAPI parity (23 error codes), ShellCheck, workflow lint, repository guards and the Compose budget.
+
+[PR #19](https://github.com/utkarshmankad/cdc-lab/pull/19) records the M11 checklist in `plan.md` and links the verification history in `architecture.md` and `CHANGELOG.md`.
+
+### 2026-12-14 — M11 PR #19 integration gate
+
+**Tentative RCA.** Phase 14 passed in 3 min 22 s on GitHub Actions. All eight Iceberg checks passed in 7.85 s and both memory samples stayed below 4,022 MiB. Phase 7 failed separately in `SinkSilverIT.compactionKeepsTheStateThatDuckDbReads`. After 12 committed heartbeats the report still showed four product delete files, completed maintenance on four other tables and no Silver product maintenance. D17 permits a turn to be deferred during the shared pause. Offset commits also precede maintenance. Confidence is high that the fixed batch count raced the scheduler. A maintenance error or persistent nonzero count after bounded progress would contradict this diagnosis.
+
+**Plan.** Change only `modules/cdc-sink/src/test/java/com/cdclab/sink/SinkSilverIT.java` to keep driving committed batches within the existing wait bound until product compaction is observable. Preserve the metric, failure, stale-read and DuckDB content assertions. Repeat local integration checks and hosted CI.
+
+**Post-fix verification.** The test now advances one heartbeat at a time within the existing 60-second wait and checks zero product delete files in both Prometheus and Iceberg. The full Maven integration build, static analysis, merged coverage, contracts and OpenAPI parity passed on Colima. The production maintenance policy is unchanged.

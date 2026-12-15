@@ -369,17 +369,19 @@ M04 and M07 depend only on M03, so they may proceed in parallel. M10 needs both 
 ## Stage 6 — End-to-end verification
 
 ### M11 — Smoke test (Phase 14)
-- **Status:** PENDING
+- **Status:** DONE
 - **Depends on:** M10
 - **Branch:** `feat/m11-smoke-test`
 - **Sub-milestones:**
-  - [ ] M11.1 — `scripts/ci/smoke.sh`, implementing [testing.md §6](testing.md) steps 1–6, built on `stack-health.sh`.
-  - [ ] M11.2 — DuckDB verification helper (pinned CLI, checksum-verified) for the Bronze/Silver assertions.
-  - [ ] M11.3 — `docker stats` memory assertion: total ≤ 8,192 MiB, no OOM kills.
-  - [ ] M11.4 — `bats` tests for the helper logic. The script also runs locally on Colima.
+  - [x] M11.1 — `scripts/ci/smoke.sh`, implementing [testing.md §6](testing.md) steps 1–6, built on `stack-health.sh`.
+  - [x] M11.2 — DuckDB verification helper (pinned CLI, checksum-verified) for the Bronze/Silver assertions.
+  - [x] M11.3 — `docker stats` memory assertion: total ≤ 8,192 MiB, no OOM kills.
+  - [x] M11.4 — `bats` tests for the helper logic. The script also runs locally on Colima.
 - **Switches on CI:** Phase 14, plus the scheduled nightly run of the full stack.
 - **Done when:**
-  - [ ] Phase 14 passes in CI on GitHub-hosted runners within its 25-minute timeout.
+  - [x] Phase 14 passes in CI on GitHub-hosted runners within its 25-minute timeout.
+- **PR:** [PR #19](https://github.com/utkarshmankad/cdc-lab/pull/19)
+- **Verification:** Fresh Colima run matched all eight tables in 9.46 s with 19 targets up, 22 healthy services and zero OOM kills. Local Maven, coverage, contract, repository and 129 Bats checks passed. GitHub Phase 14 and Phase 16 must pass before review.
 
 ### M12 — Traffic generator and flash-sale performance test (Phase 15)
 - **Status:** PENDING
