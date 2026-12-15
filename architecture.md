@@ -412,3 +412,9 @@ Phase 14 runs the same `scripts/ci/smoke.sh` on Colima and GitHub Actions. CI lo
 A short-lived DuckDB 2.0.1 CLI uses the broker image as a Linux runtime on `cdc-net`. The harness verifies the release checksum before extraction, passes the read-only MinIO credential by environment and queries the REST catalog. This keeps storage ports internal and adds no persistent service. New UUIDs distinguish each run. Bronze may contain redeliveries and Silver must have exactly one live row per key.
 
 [PR #19](https://github.com/utkarshmankad/cdc-lab/pull/19) records M11. The clean Colima test verified all eight tables within 9.46 seconds.
+
+### 2026-12-15 — M12 load profile and verification design
+
+The on-demand `traffic-generator` runs in a 128 MiB container with the JVM flags in §7. All profiles total 7,936 MiB including the one-shot bootstrap. The lab keeps the 22 core services unchanged. A local named pipe delays the load until source registration and monitoring are ready. No new port or persistent data store is required.
+
+The Java workload uses one inventory connection and two concurrent order connections as `traffic_gen_user`. A single statement writes each order with its item or changes a product price with its history. A per-run UUID prefix isolates fixtures. A monotonic clock paces 100 ms batches and rejects sustained schedule drift. The verification harness reuses the read-only DuckDB probe and checks live keys, monetary values and three explicit soft deletes. The 500 launch products are a separate transaction. Their treatment in the burst budget awaits owner review under testing.md §7.1.

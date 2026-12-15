@@ -384,7 +384,7 @@ M04 and M07 depend only on M03, so they may proceed in parallel. M10 needs both 
 - **Verification:** Fresh Colima run matched all eight tables in 9.46 s with 19 targets up, 22 healthy services and zero OOM kills. Local Maven, coverage, contract, repository and 129 Bats checks passed. GitHub Phase 14 and Phase 16 must pass before review.
 
 ### M12 — Traffic generator and flash-sale performance test (Phase 15)
-- **Status:** PENDING
+- **Status:** IN_PROGRESS
 - **Depends on:** M11
 - **Branch:** `feat/m12-traffic-generator-perf`
 - **Sub-milestones:**

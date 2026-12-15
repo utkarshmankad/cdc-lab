@@ -10,6 +10,7 @@
     <module>modules/common-observability</module>
     <module>modules/cdc-sink</module>
     <module>modules/control-plane-api</module>
+    <module>modules/traffic-generator</module>
   </modules>
   <properties>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
