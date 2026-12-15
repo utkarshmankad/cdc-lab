@@ -629,3 +629,36 @@ The sink-outage experiment of M13 showed that a planned stop aborts the batch in
 The hosted results are from [run 49477108587](https://github.com/utkarshmankad/cdc-lab/actions/runs/49477108587), in which all applicable phases and the CI gate passed as well. No DLQ record, container restart or OOM kill occurred. All 145 Bats tests, shellcheck, actionlint, gitleaks, the PII, forbidden-file and workflow guards and the Compose budget passed. The milestone changes no Java code.
 
 **PR:** [PR #22](https://github.com/utkarshmankad/cdc-lab/pull/22).
+
+## 2026-12-15 — M14 worker crash and incremental snapshot experiments
+
+Automate failure experiments 2 and 4 against the live stack, including the loss of one ZooKeeper node and one broker. No application code, service or memory limit changes.
+
+| File | Change and reason |
+|---|---|
+| `scripts/experiments/worker-crash.sh`, `scripts/experiments/lib/worker_crash.py` | New. Kill `connect-1` and the task owner, then the ZooKeeper leader, then the active Kafka controller, all under load. Assert the takeover within 30 s, flowing changes, full recovery, no lost or duplicated change and no mandatory alert. |
+| `scripts/experiments/incremental-snapshot.sh`, `scripts/experiments/lib/incremental_snapshot.py` | New. Snapshot `products` through the API while its rows are updated and deleted and while a transaction stays open across the snapshot. Assert that Silver equals the source, that `source_commit_lsn` never decreases between samples, and that reads and live changes did overlap. |
+| `scripts/experiments/lib/experiment.py` | Add shared helpers: steady lag, service start, lakehouse queries, replay count, guard counters and the check for unwanted alerts. |
+| `scripts/experiments/lib/sink_outage.py` | Use the shared helpers for the steady lag and the service start. |
+| `scripts/ci/lib/perf_metrics.py` | Name the `psql` command of the load role, so that a session can stay open. |
+| `scripts/ci/tests/experiments.bats` | Test the new logic, including the restart of a killed node after a failed check. |
+| `debugging.md` | Extend Runbook B with the stale task owner, replays and the restart of a ZooKeeper node or broker; add the observed takeover times. |
+| `testing.md`, `README.md`, `architecture.md`, `plan.md`, `CHANGELOG.md` | Describe the measurements, the usage, the design, the milestone status and this inventory. |
+
+**Tentative RCA.** *The first snapshot run ended with "generator sessions are still open":* the check that the load has stopped counts every session of the load role, and the experiment still held its own open transaction session. The session is now closed right after its commit (High confidence; the next run passed).
+
+**Check of the experiment itself.** Against a sink whose guard compared `source_lsn` alone, `incremental-snapshot.sh` failed with "missing Silver soft deletes". That sink existed only in a temporary copy.
+
+**Verification on Colima**, three runs in a row of each experiment on a fresh stack:
+
+| Check | Worker crash | Incremental snapshot |
+|---|---|---|
+| Fault | one worker (two in round 2), the ZooKeeper leader, the Kafka controller | 12,006–32,221 snapshot reads beside live changes |
+| Effect | task takeover 19.6–23.4 s, ZooKeeper election 1.1–1.2 s, broker failover 15.1–19.6 s | 205–239 rows both read and changed, 274–911 live orders meanwhile |
+| Replays and skips | 158–582 replayed events, no effect on Silver | 0 reads skipped behind a live row |
+| Kafka offsets, none missing in Bronze | 12,462–16,235 | 24,561–49,002 |
+| Silver against the source | identical | identical |
+
+<!-- hosted -->
+
+**PR:** [PR #PENDING](https://github.com/utkarshmankad/cdc-lab/pull/PENDING).

@@ -43,13 +43,9 @@ def outage(load, summary):
     return committed, deleted
 
 
-def start_sink():
-    smoke.docker("compose", "up", "-d", "--no-build", "--no-deps", "--wait", "cdc-sink", timeout=120)
-
-
 def recover(load, committed, steady, summary):
     started = time.monotonic()
-    start_sink()
+    lab.start_service("cdc-sink")
     lab.log(f"cdc-sink healthy after {time.monotonic() - started:.1f} s")
 
     def caught_up():
@@ -71,15 +67,11 @@ def run():
         start, _ = lab.offsets()
         load.start()
         time.sleep(15)
-        samples = []
-        for _ in range(10):
-            samples.append(metrics.lag_now())
-            time.sleep(2)
-        steady = max(50, *samples)
+        steady = lab.steady_lag()
         try:
             committed, deleted = outage(load, record.summary)
         except BaseException:
-            start_sink()
+            lab.start_service("cdc-sink")
             raise
         recover(load, committed, steady, record.summary)
         load.stop()

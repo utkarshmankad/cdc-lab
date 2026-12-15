@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Pure logic of the failure experiments (plan.md M13). The scripts themselves need the live stack.
+# Pure logic of the failure experiments (plan.md M13 and M14). The scripts themselves need the live stack.
 load test_helper
 
 probe() {
@@ -79,8 +79,8 @@ rejects(lab.parse_offsets, sample((1, "cdc.public.orders")))'
   probe '
 start = {("cdc.public.orders", 0): 10, ("cdc.public.orders", 1): 0}
 end = {("cdc.public.orders", 0): 15, ("cdc.public.orders", 1): 0}
-assert lab.bronze_gaps(start, end, ["true", "cdc.public.orders,0,7,5"]) == (0, 5, 2)
-assert lab.bronze_gaps(start, end, ["cdc.public.orders,0,7,4"])[0] == 1
+assert lab.bronze_gaps(start, end, [["cdc.public.orders", "0", "7", "5"]]) == (0, 5, 2)
+assert lab.bronze_gaps(start, end, [["cdc.public.orders", "0", "7", "4"]])[0] == 1
 assert lab.bronze_gaps(start, end, [])[0] == 5
 rejects(lab.bronze_gaps, end, start, [])
 query = lab.bronze_query(start, end)
@@ -119,6 +119,161 @@ rejects(load.check)
 summary["load_restarts"] = 0
 load.text = "Retail workload transaction failed"
 rejects(load.check)'
+}
+
+@test "a tolerated fault must not raise a mandatory alert" {
+  probe '
+events, active = [], {}
+lab.alert_history = lambda: events
+lab.alerts_now = lambda: active
+def event(stamp):
+    return {"alertName": "CdcConnectorDown", "status": "resolved", "startsAt": stamp}
+since = lab.epoch("2026-12-15T01:00:00Z")
+events.append(event("2026-12-15T00:59:59Z"))
+lab.no_alert_since(since)
+active["CdcFreshnessP95Breach"] = since
+rejects(lab.no_alert_since, since)
+active.clear()
+events.append(event("2026-12-15T01:00:00Z"))
+rejects(lab.no_alert_since, since)'
+}
+
+@test "an open Kafka window has no upper bound" {
+  probe '
+start = {("cdc.public.orders", 1): 7, ("cdc.public.orders", 0): 3}
+assert lab.windows(start) == {"cdc.public.orders":
+    "((kafka_partition=1 AND kafka_offset>=7) OR (kafka_partition=0 AND kafka_offset>=3))"}'
+}
+
+@test "the sink counter is read for one outcome and one table" {
+  probe '
+def line(outcome, table, value):
+    return f"""cdc_sink_silver_apply_total{{outcome="{outcome}",table="{table}"}} {value}"""
+sample = [line("upserted", "orders", "9.0"), line("skipped_duplicate_lsn", "orders", "1.2E3"),
+          line("skipped_duplicate_lsn", "order_items", "5.0")]
+lab.smoke.docker = lambda *args, **kwargs: "\n".join(sample)
+assert lab.silver_outcome("skipped_duplicate_lsn", "orders") == 1200
+rejects(lab.silver_outcome, "skipped_duplicate_lsn", "products")'
+}
+
+@test "a task has an owner only while the connector and its one task run" {
+  probe '
+import worker_crash as crash
+def detail(connector="RUNNING", tasks=(("RUNNING", "connect-2:8083"),)):
+    return {"connectCluster": {"connectorState": connector,
+                               "tasks": [{"state": state, "workerId": worker} for state, worker in tasks]}}
+assert crash.owner(detail()) == "connect-2"
+assert crash.owner(detail(connector="UNASSIGNED")) is None
+assert crash.owner(detail(tasks=(("UNASSIGNED", "connect-1:8083"),))) is None
+assert crash.owner(detail(tasks=())) is None'
+}
+
+@test "only lost workers excuse a missing task owner" {
+  probe '
+import worker_crash as crash
+from urllib.error import HTTPError
+def answer(code):
+    def fail(path):
+        raise HTTPError(path, code, "", {}, None)
+    return fail
+for code in (502, 503):
+    lab.get = answer(code)
+    assert crash.current_owner("source") is None
+lab.get = answer(401)
+try:
+    crash.current_owner("source")
+except HTTPError:
+    pass
+else:
+    raise AssertionError("401 was hidden")'
+}
+
+@test "a ZooKeeper quorum is one leader and otherwise followers" {
+  probe '
+import worker_crash as crash
+modes = {"a": "follower", "b": "leader", "c": "follower"}
+crash.mode = modes.get
+assert crash.quorum({"a", "b", "c"}) == "b"
+assert crash.quorum({"a", "b"}) == "b"
+assert crash.quorum({"a", "c"}) is None
+modes["c"] = None
+assert crash.quorum({"a", "b", "c"}) is None
+modes["c"] = "leader"
+assert crash.quorum({"a", "b", "c"}) is None'
+}
+
+@test "the replication state covers every partition" {
+  probe '
+import worker_crash as crash
+text = """# TYPE kafka_brokers gauge
+kafka_brokers 2
+kafka_topic_partition_leader{partition="0",topic="a"} 2
+kafka_topic_partition_leader{partition="0",topic="b"} 3
+kafka_topic_partition_leader_is_preferred{partition="0",topic="b"} 1
+kafka_topic_partition_in_sync_replica{partition="0",topic="a"} 3
+kafka_topic_partition_in_sync_replica{partition="0",topic="b"} 2"""
+assert crash.replication(text) == (2, {2, 3}, 2)
+assert crash.replication("") == (0, set(), 0)'
+}
+
+@test "a killed node is started again when the cluster does not take over" {
+  probe '
+import worker_crash as crash
+calls = []
+lab.smoke.docker = lambda *args, **kwargs: calls.append(args)
+lab.start_service = lambda name: calls.append(("start", name))
+crash.TAKEOVER = 0
+class Load:
+    def check(self):
+        pass
+rejects(crash.fault, "kafka-1", Load(), 50, lambda: False, lambda: True)
+assert calls == [("kill", "kafka-1"), ("start", "kafka-1")]'
+}
+
+@test "Silver rows may neither disappear nor move back in commit order" {
+  probe '
+import incremental_snapshot as snap
+snap.never_decreases({}, {"a": 5})
+snap.never_decreases({"a": 5}, {"a": 5, "b": 1})
+rejects(snap.never_decreases, {"a": 5}, {"a": 4})
+rejects(snap.never_decreases, {"a": 5}, {"b": 9})
+assert snap.silver_positions([["read", "a", "0"], ["silver", "a", "7"]]) == {"a": 7}'
+}
+
+@test "the snapshot overlap needs a read and a live change of one row" {
+  probe '
+import incremental_snapshot as snap
+events = [["a", "r", "10", "1"], ["a", "u", "9", "2"], ["b", "r", "10", "3"], ["c", "u", "8", "4"],
+          ["d", "d", "8", "5"], ["d", "r", "7", "6"]]
+assert snap.overlap(events) == {"a", "d"}'
+}
+
+@test "the held transaction has a lower LSN and a later offset than the read" {
+  probe '
+import incremental_snapshot as snap
+read, change = ["a", "r", "10", "1"], ["a", "u", "9", "2"]
+snap.committed_after_read([read, change, ["b", "u", "1", "9"]], "a", "u")
+rejects(snap.committed_after_read, [change], "a", "u")
+rejects(snap.committed_after_read, [read], "a", "u")
+rejects(snap.committed_after_read, [read, change], "a", "d")
+rejects(snap.committed_after_read, [read, ["a", "u", "11", "2"]], "a", "u")
+rejects(snap.committed_after_read, [read, ["a", "u", "9", "0"]], "a", "u")'
+}
+
+@test "concurrent changes report a failed source session" {
+  probe '
+import incremental_snapshot as snap
+class Broken:
+    def run(self, sql):
+        raise RuntimeError("a source session failed")
+    def close(self):
+        pass
+snap.Session = Broken
+writer = snap.HotRows(["a"], [])
+writer.start()
+writer.join(5)
+rejects(writer.check)
+rejects(writer.finish)'
 }
 
 # docker stub: answers the retained bytes of the slot and adds 100 bytes per batch.

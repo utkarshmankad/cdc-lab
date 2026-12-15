@@ -153,13 +153,15 @@ docker compose up -d --wait
 docker compose --profile load up -d --wait traffic-generator
 scripts/experiments/connector-outage.sh   # about 13 minutes
 scripts/experiments/sink-outage.sh        # about 3 minutes
+scripts/experiments/worker-crash.sh       # about 4 minutes
+scripts/experiments/incremental-snapshot.sh   # about 1 minute
 ```
 Each script registers the source if needed, starts and stops its own load of 60 changes/s, undoes its fault even when it fails or is interrupted, and records the run with its measurements in `GET /api/v1/experiments`. Grafana marks the run on every dashboard. The scripts need the same tools as Phase 15, an empty DLQ and a source in state `RUNNING`.
 
 1. `connector-outage.sh` — Pause the connector and churn `wal_ballast` until `CdcConnectorDown`, `CdcWalRetentionHigh` and `CdcFreshnessP95Breach` all fire; resume, then verify zero data loss and that all three resolve.
-2. `worker-crash.sh` — `docker kill connect-1`, verify 3-worker Connect rebalance onto `connect-2`/`connect-3`.
+2. `worker-crash.sh` — `docker kill connect-1` (and the task owner, if that is another worker), verify that the task moves to a surviving worker within 30 s; then kill the ZooKeeper leader and the active Kafka controller in turn. Verify that changes keep flowing and none is lost.
 3. `schema-evolution.sh` — Verify `BACKWARD`/`FORWARD`/`FULL`/`NONE`/`*_TRANSITIVE` modes + Iceberg expand-and-contract DDL.
-4. `incremental-snapshot.sh` — Trigger `debezium_signal` incremental snapshot during live writes and verify Silver LSN guard prevents stale overwrites.
+4. `incremental-snapshot.sh` — Trigger an incremental snapshot of `products` through the API while the same rows are updated and deleted, and while a transaction stays open across the snapshot; verify that Silver keeps the latest live change of every row. Each run leaves 9,979 more products in the source.
 5. `sink-outage.sh` — Stop `cdc-sink` for 60 s, verify lag accumulation, then zero offset loss & idempotent catch-up on restart.
 6. `perf-flash-sale.sh` — Execute baseline + **5x Flash-Sale Burst** (500 new products + rapid `price_changes` + `orders` spikes).
 

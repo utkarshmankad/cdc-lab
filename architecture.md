@@ -445,3 +445,14 @@ The Java workload uses one inventory connection and two concurrent order connect
 - **Source stalls:** the generator aborts when a commit takes longer than a second, which Phase 15 relies on. The experiments start the load again after such an abort, at most three times, and report it as `load_restarts`.
 
 **PR:** [PR #22](https://github.com/utkarshmankad/cdc-lab/pull/22).
+
+### 2026-12-15 — M14 crash and snapshot experiments
+
+`scripts/experiments/worker-crash.sh` and `incremental-snapshot.sh` use the helpers of M13. No service, port, credential, memory limit or application code changes.
+
+- **Which node is killed:** the specifications ask for `docker kill connect-1`. After a takeover the task runs elsewhere, and killing `connect-1` would then prove nothing. The script therefore also kills the task owner if that is another worker. For ZooKeeper it kills the leader, and for Kafka the active controller.
+- **Broker return:** a killed broker starts again only after 45 s. Its ZooKeeper session lives for 18 s, and a broker that starts earlier exits with an error ([M03 record](docs/m03-source-connect.md)). Compose has no restart policy for the streaming tier, so this does not happen by itself.
+- **End of an incremental snapshot:** the API does not know it (M09). The experiment derives it from the reads in Bronze.
+- **D16 is proven on the live stack:** a transaction stays open across the snapshot, so its changes have a lower LSN than the reads but a later place in commit order. As a check of the experiment itself, it was run once against a sink whose guard compared `source_lsn` alone, the rule from before M06. It failed, because the delete of that transaction was lost.
+
+**PR:** [PR #PENDING](https://github.com/utkarshmankad/cdc-lab/pull/PENDING).
