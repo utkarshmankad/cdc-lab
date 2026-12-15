@@ -585,3 +585,41 @@ The sink-outage experiment of M13 showed that a planned stop aborts the batch in
 **Post-fix verification.** The sink-outage experiment ran three times against the fixed image on a full Colima stack under load. Each stop ended with status 0, no batch failed, and Bronze held 6,841, 6,865 and 6,972 Kafka offsets with no redelivered copy. Silver matched the source in all three runs. All 228 unit tests, 17 integration tests, SpotBugs, style checks and the four coverage gates passed. 132 of 133 Bats tests passed locally; the alert-rule test needs `promtool`, which this host lacks, and runs in Phase 4.
 
 **PR:** [PR #21](https://github.com/utkarshmankad/cdc-lab/pull/21).
+
+## 2026-12-15 — M13 connector and sink outage experiments
+
+| File | Change and reason |
+|---|---|
+| `scripts/experiments/connector-outage.sh` | New. Entry point of experiment 1. |
+| `scripts/experiments/sink-outage.sh` | New. Entry point of experiment 5. |
+| `scripts/experiments/wal-ballast.sh` | New. Churns `wal_ballast` until the slot retains more than 1.1 GiB, with an upper bound. |
+| `scripts/experiments/lib/experiment.py` | New. Shared helpers: load, alert polling, lag, freshness, offset and Bronze checks, result recording. |
+| `scripts/experiments/lib/connector_outage.py` | New. Pause, three alerts, resume, slot drain, data check, alert resolution. |
+| `scripts/experiments/lib/sink_outage.py` | New. Stop, growing lag, restart, offset check, catch-up under load, data check. |
+| `scripts/ci/lib/perf_metrics.py` | Compare all changing columns instead of one amount per table, which also tightens Phase 15. Expose the exporter text and the row count for reuse. |
+| `scripts/ci/lib/smoke.py` | Let `request` send a given HTTP method, for the PATCH of an experiment. |
+| `scripts/ci/lib/workflow_guard.py` | Require that the experiment job runs on the nightly and manual events only. |
+| `scripts/ci/tests/experiments.bats` | New. Tests of the helper logic and of `wal-ballast.sh`. |
+| `scripts/ci/tests/performance.bats`, `scripts/ci/tests/repo_guards.bats` | Adapt to the stricter comparison; test the new guard rule. |
+| `.github/workflows/ci.yml` | Accept manual runs with 1 or 3 rounds, wait for the load generator, upload redacted logs, compile the new Python files in Phase 4. |
+| `.github/ci-cd-rules.md` | Describe manual experiment runs (owner-approved 2026-12-15). |
+| `debugging.md` | Correct Runbooks A, C, D and H against the observed alerts; add the observed alert times. |
+| `testing.md`, `README.md`, `architecture.md`, `plan.md`, `CHANGELOG.md` | Describe the measurements, the usage, the design, the milestone status and this inventory. |
+
+**Tentative RCAs.**
+- *Incomplete partition metrics on a fresh stack:* Debezium creates a topic with its first event, so empty tables have none. The experiments now write one change per table first (High confidence; the exporter listed only the heartbeat topic).
+- *`wal-ballast.sh` refused a paused connector:* it expected an inactive slot, as Runbooks A and C said. A 45 s probe showed `active = true` with a frozen `confirmed_flush_lsn` while the connector was `PAUSED`. Script and runbooks are corrected (High confidence).
+- *First hosted run failed after 2 s:* the workflow did not wait for the load generator, which was still `starting`. The job now uses `--wait` (High confidence).
+- *Redelivered Bronze rows after a planned sink stop:* a shutdown-order fault in the sink, fixed separately in [PR #21](https://github.com/utkarshmankad/cdc-lab/pull/21). At-least-once delivery allows these copies, and Silver was correct every time.
+
+**Local verification** (fresh Colima VM, full stack of 23 services, three runs in a row each):
+
+| Check | Connector outage | Sink outage |
+|---|---|---|
+| Fault | paused 378–383 s | stopped for 60 s |
+| Effect | all three alerts; 1.11 GiB of WAL retained | lag grew by 3,615–3,648 records |
+| Recovery | slot drained in 8–17 s, alerts resolved in 329–333 s | caught up under load in 11–13 s |
+| Kafka offsets in Bronze | 24,112–25,399, none missing | 6,874–6,977, none missing |
+| Silver against the source | identical | identical |
+
+No DLQ record, restart or OOM kill occurred. All 144 Bats tests, shellcheck, actionlint, gitleaks, the PII, forbidden-file and workflow guards and the Compose budget passed. The milestone changes no Java code.
