@@ -563,3 +563,25 @@ Add the observability stack: metrics from every service, the three mandatory ale
 **Fresh Colima acceptance.** The generator completed 45,500 measured changes in 300 seconds. Baseline p95 freshness was 2.837 s. Lag fell to 48 records after 3.37 s of cooldown. API p95 was 13.956 ms. DuckDB matched 36,853 live rows by key and monetary value plus three soft deletes. The DLQ remained empty. Across 23 services peak sampled usage was 4,937.11 MiB with no restarts or OOM kills. All 226 unit tests, 17 integration tests, 133 Bats tests, static analysis, four coverage gates and OpenAPI parity passed. The generator covered 118/128 lines and 20/20 branches.
 
 [PR #20](https://github.com/utkarshmankad/cdc-lab/pull/20) records the M12 checklist in `plan.md` and the PR references in `architecture.md` and `CHANGELOG.md`.
+
+## 2026-12-15 — Graceful stop of cdc-sink
+
+The sink-outage experiment of M13 showed that a planned stop aborts the batch in progress.
+
+| File | Change and reason |
+|---|---|
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/StopSignal.java` | New. Runs an action on SIGTERM or SIGINT before the JVM starts its shutdown hooks. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/CdcSinkMain.java` | Install the handler; exit with status 0 after a requested stop and 1 after a fatal error. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/CdcSinkApplication.java` | Add `stop()` and `stopRequested()`, so that the loop can end before the resources are closed. |
+| `modules/cdc-sink/src/test/java/com/cdclab/sink/StopSignalTest.java` | New. Sends a real SIGTERM to a child JVM that still needs the Iceberg pool, with the handler and with a hook only. |
+| `modules/cdc-sink/Dockerfile` | Correct the comment on how SIGTERM is handled. |
+| `docs/m05-sink-bronze-dlq.md`, `architecture.md`, `CHANGELOG.md` | Describe the behavior, the decision and this inventory. |
+
+**Tentative RCA.**
+- **Symptom:** after `docker compose stop cdc-sink` under load, the next start redelivered 149 records into Bronze. Silver stayed correct.
+- **Findings:** the duplicates of all twelve retail partitions came from one batch. The sink had committed its four Bronze tables and one Silver table, then logged `Micro-batch failed` with a `RejectedExecutionException`. In Iceberg 1.12.0, `ThreadPools` creates its worker pool with `MoreExecutors.getExitingExecutorService`, which registers a shutdown hook.
+- **Root cause:** the hook of the pool and the hook of the sink run at the same time (High confidence; the hook-only case of `StopSignalTest` reproduces it).
+
+**Post-fix verification.** The sink-outage experiment ran three times against the fixed image on a full Colima stack under load. Each stop ended with status 0, no batch failed, and Bronze held 6,841, 6,865 and 6,972 Kafka offsets with no redelivered copy. Silver matched the source in all three runs. All 228 unit tests, 17 integration tests, SpotBugs, style checks and the four coverage gates passed. 132 of 133 Bats tests passed locally; the alert-rule test needs `promtool`, which this host lacks, and runs in Phase 4.
+
+**PR:** [PR #21](https://github.com/utkarshmankad/cdc-lab/pull/21).

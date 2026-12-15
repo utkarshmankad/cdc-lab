@@ -14,7 +14,7 @@ M05 adds the running sink: it consumes the five Debezium topics, appends every r
 
 Any other failure (Schema Registry, catalog, object store or DLQ unavailable) commits nothing. The loop seeks back to the first offset of the batch and retries after 1 s, doubling to 30 s. Bronze may therefore hold duplicates of an event, each with the same `event_id` (`topic:partition:offset`), as database.md allows.
 
-On SIGTERM the batch in progress is finished and its offsets are committed before the process exits. Compose allows 45 s for that.
+On SIGTERM the batch in progress is finished and its offsets are committed before the process exits with status 0. Compose allows 45 s for that. `StopSignal` catches the signal itself: a JVM shutdown hook runs at the same time as Iceberg's own hook, which closes the worker pool that the batch still needs. If the process is killed instead, the batch is replayed at the next start.
 
 ## DLQ record
 
