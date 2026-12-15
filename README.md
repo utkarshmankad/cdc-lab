@@ -151,7 +151,7 @@ Start the stack and the on-demand load generator first, then run automated exper
 ```bash
 docker compose up -d --wait
 docker compose --profile load up -d --wait traffic-generator
-scripts/experiments/connector-outage.sh   # about 15 minutes
+scripts/experiments/connector-outage.sh   # about 13 minutes
 scripts/experiments/sink-outage.sh        # about 3 minutes
 ```
 Each script registers the source if needed, starts and stops its own load of 60 changes/s, undoes its fault even when it fails or is interrupted, and records the run with its measurements in `GET /api/v1/experiments`. Grafana marks the run on every dashboard. The scripts need the same tools as Phase 15, an empty DLQ and a source in state `RUNNING`.

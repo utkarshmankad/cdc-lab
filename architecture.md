@@ -442,3 +442,6 @@ The Java workload uses one inventory connection and two concurrent order connect
 - **A paused connector keeps its slot active.** Observed on Debezium 3.7.1. `wal-ballast.sh` therefore cannot use `active` to detect the pause; it stops after 128 batches (about 2 GiB of WAL) if the retained WAL does not reach the target.
 - **Records:** each run is stored through the experiment endpoints with its measurements, which also drives the Grafana annotations.
 - **Manual nightly runs (owner-approved):** the `nightly-experiments` job also accepts `workflow_dispatch`, so experiments can be proven on hosted runners before a merge ([.github/ci-cd-rules.md §6](.github/ci-cd-rules.md)). No phase or gate changes.
+- **Source stalls:** the generator aborts when a commit takes longer than a second, which Phase 15 relies on. The experiments start the load again after such an abort, at most three times, and report it as `load_restarts`.
+
+**PR:** [PR #22](https://github.com/utkarshmankad/cdc-lab/pull/22).

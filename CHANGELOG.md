@@ -612,14 +612,20 @@ The sink-outage experiment of M13 showed that a planned stop aborts the batch in
 - *First hosted run failed after 2 s:* the workflow did not wait for the load generator, which was still `starting`. The job now uses `--wait` (High confidence).
 - *Redelivered Bronze rows after a planned sink stop:* a shutdown-order fault in the sink, fixed separately in [PR #21](https://github.com/utkarshmankad/cdc-lab/pull/21). At-least-once delivery allows these copies, and Silver was correct every time.
 
-**Local verification** (fresh Colima VM, full stack of 23 services, three runs in a row each):
+- *Second hosted run lost its load 40 s after the WAL ballast:* the checkpoint that the ballast caused stalled the disk, and the generator aborts when one commit takes longer than a second. The ballast is now spread over time, and the load starts again after such an abort, at most three times. Freezing PostgreSQL for 2.5 s reproduced the abort locally, and the next hosted run hit and reported one (High confidence).
+- *Two hosted jobs failed outside the project:* Maven Central answered 429 in Phase 12, and the registry of the MinIO client refused a token in Phase 14. Both passed later without a change.
 
-| Check | Connector outage | Sink outage |
-|---|---|---|
-| Fault | paused 378–383 s | stopped for 60 s |
-| Effect | all three alerts; 1.11 GiB of WAL retained | lag grew by 3,615–3,648 records |
-| Recovery | slot drained in 8–17 s, alerts resolved in 329–333 s | caught up under load in 11–13 s |
-| Kafka offsets in Bronze | 24,112–25,399, none missing | 6,874–6,977, none missing |
-| Silver against the source | identical | identical |
+**Verification with the final scripts**, three runs in a row of each experiment in both environments:
 
-No DLQ record, restart or OOM kill occurred. All 144 Bats tests, shellcheck, actionlint, gitleaks, the PII, forbidden-file and workflow guards and the Compose budget passed. The milestone changes no Java code.
+| Check | Colima, connector | Colima, sink | GitHub, connector | GitHub, sink |
+|---|---|---|---|---|
+| Fault | paused 366–378 s | stopped 60 s | paused 352–360 s | stopped 60 s |
+| Effect | all three alerts, 1.10–1.11 GiB of WAL | lag grew by 3,610–3,648 | all three alerts, 1.11–1.12 GiB of WAL | lag grew by 3,623–3,630 |
+| Recovery | slot drained in 19–31 s, alerts resolved in 331–334 s | caught up in 13–15 s | slot drained in 13–28 s, alerts resolved in 331–332 s | caught up in 22–29 s |
+| Kafka offsets, none missing in Bronze | 24,001–25,950 | 6,972–7,152 | 23,290–24,338 | 8,109–8,457 |
+| Silver against the source | identical | identical | identical | identical |
+| Load restarts after a stall | 0 | 0 | 1 in round 1 | 0 |
+
+The hosted results are from [run 49477108587](https://github.com/utkarshmankad/cdc-lab/actions/runs/49477108587), in which all applicable phases and the CI gate passed as well. No DLQ record, container restart or OOM kill occurred. All 145 Bats tests, shellcheck, actionlint, gitleaks, the PII, forbidden-file and workflow guards and the Compose budget passed. The milestone changes no Java code.
+
+**PR:** [PR #22](https://github.com/utkarshmankad/cdc-lab/pull/22).

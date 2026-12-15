@@ -298,15 +298,15 @@ All times are UTC. All data is synthetic.
 ---
 
 ## 5. Alerts Observed in the Failure Experiments
-The outage experiments ([testing.md §8](testing.md)) check these runbooks against the running stack. Ranges cover four connector outages on 2026-12-15. Times come from the start and end time of the alert; Alertmanager and the alert history of the API show it about 15 s later.
+The outage experiments ([testing.md §8](testing.md)) check these runbooks against the running stack. Ranges cover ten connector outages on 2026-12-15, seven on Colima and three on GitHub runners; the resolution times come from the seven on Colima. Times come from the start and end time of the alert; Alertmanager and the alert history of the API show it about 15 s later.
 
 | Fault | Alert | Fired after | Resolved after the recovery | Runbook |
 |---|---|---:|---:|---|
-| Connector paused | `CdcConnectorDown` | 72–81 s | 13–29 s | A |
-| Connector paused, `wal_ballast` churned after the first alert | `CdcWalRetentionHigh` | 177–186 s | 29–43 s | C |
-| Connector paused | `CdcFreshnessP95Breach` | 357–366 s | 313–314 s | D |
+| Connector paused | `CdcConnectorDown` | 66–81 s | 13–30 s | A |
+| Connector paused, `wal_ballast` churned after the first alert | `CdcWalRetentionHigh` | 177–253 s | 29–45 s | C |
+| Connector paused | `CdcFreshnessP95Breach` | 349–366 s | 313–315 s | D |
 | `cdc-sink` stopped for 60 s | none of the mandatory alerts | – | – | D |
 | `cdc-sink` stopped a second time within 15 minutes | `CdcSinkRestarting` | at the second start | when fewer than two starts lie within 15 minutes | H |
 
 - **A 60 s sink outage raises no mandatory alert.** The lag reaches about 4,000 records at 60 changes/s, below the 10,000 of `CdcConsumerLagGrowing`, and the heartbeat age stays far below 300 s.
-- **After a pause of about 6 minutes** the slot drains 1.1 GiB of WAL within about 20 s. Most of it is ballast, which the publication filters out.
+- **After a pause of about 6 minutes** the slot drains 1.1 GiB of WAL within 8 to 31 s. Most of it is ballast, which the publication filters out.
