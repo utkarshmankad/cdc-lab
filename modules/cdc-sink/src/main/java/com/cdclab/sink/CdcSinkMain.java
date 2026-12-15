@@ -12,7 +12,8 @@ public final class CdcSinkMain {
   private CdcSinkMain() {}
 
   /**
-   * Starts the sink and blocks until it stops (SIGTERM triggers a graceful shutdown).
+   * Starts the sink and blocks until it stops. SIGTERM ends the loop after the batch in progress;
+   * only then does the JVM shut down, and the shutdown hook releases the resources.
    *
    * @param args ignored
    * @throws InterruptedException if interrupted while waiting
@@ -50,10 +51,16 @@ public final class CdcSinkMain {
                   }
                 },
                 "cdc-sink-shutdown"));
+    try {
+      StopSignal.install(app::stop);
+    } catch (ReflectiveOperationException unsupported) {
+      // The hook above still stops the loop, but the batch in progress may be replayed.
+      err.println("cdc-sink: no signal handling: " + LogSanitizer.sanitize(unsupported.toString()));
+    }
     while (!app.awaitTermination(Duration.ofSeconds(60))) {
       // keep the main thread alive while the loop runs
     }
-    // The loop ended on its own (fatal error): exit non-zero so the container restarts.
-    System.exit(1);
+    // A loop that ended on its own had a fatal error: exit non-zero so the container restarts.
+    System.exit(app.stopRequested() ? 0 : 1);
   }
 }

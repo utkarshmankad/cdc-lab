@@ -422,3 +422,11 @@ The Java workload uses one inventory connection and two concurrent order connect
 **2026-12-15 — M12 counting decision (owner-approved).** The launch adds 500 products to the paced stream so the burst can devote its full 300 changes/s to the 40% markdown and 60% purchase mix. The test measures 45,500 row changes over five minutes. Seed rows, cleanup probes and heartbeats are separate. The harness starts two status readers, samples container health throughout and reads the Kafka exporter directly during cooldown to avoid using a pre-burst sample.
 
 [PR #20](https://github.com/utkarshmankad/cdc-lab/pull/20) implements M12 and its approved burst profile.
+
+### 2026-12-15 — Graceful stop of `cdc-sink`
+
+`cdc-sink` handles SIGTERM and SIGINT with a signal handler instead of a JVM shutdown hook. The handler ends the poll loop after the batch in progress; the JVM shuts down only when the loop has ended, and the remaining hook releases the resources.
+
+- **Rationale:** the JVM runs all shutdown hooks at the same time. Iceberg 1.12.0 registers one for its shared worker pool, so the last batch of a planned stop was rejected halfway and replayed at the next start.
+- **Alternative considered:** a worker pool owned by the sink. Iceberg also uses its shared pool in places that accept no other, so a part of the problem would remain.
+- **Impact:** no duplicate Bronze rows after a planned stop. The exit status of a planned stop is 0 instead of 143. Offsets still move only after the lakehouse commit, and a killed sink still replays its last batch (at-least-once).

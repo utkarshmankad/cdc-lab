@@ -64,6 +64,7 @@ public final class CdcSinkApplication implements AutoCloseable {
   private final SinkLoop loop;
   private final Thread loopThread;
   private final MetricsServer metricsServer;
+  private volatile boolean stopRequested;
 
   private CdcSinkApplication(
       RESTCatalog catalog,
@@ -176,10 +177,25 @@ public final class CdcSinkApplication implements AutoCloseable {
     return !loopThread.isAlive();
   }
 
+  /** Requests the end of the loop after the batch in progress. Returns at once. */
+  public void stop() {
+    stopRequested = true;
+    loop.stop();
+  }
+
+  /**
+   * Whether the loop was asked to end.
+   *
+   * @return {@code false} if it ended, or will end, only because of a fatal error
+   */
+  public boolean stopRequested() {
+    return stopRequested;
+  }
+
   /** Stops consuming after the batch in progress, then releases every resource. */
   @Override
   public void close() throws IOException {
-    loop.stop();
+    stop();
     try {
       loopThread.join(TimeUnit.SECONDS.toMillis(30));
     } catch (InterruptedException interrupted) {
