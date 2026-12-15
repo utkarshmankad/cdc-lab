@@ -544,3 +544,22 @@ Add the observability stack: metrics from every service, the three mandatory ale
 **Plan.** Change only `modules/cdc-sink/src/test/java/com/cdclab/sink/SinkSilverIT.java` to keep driving committed batches within the existing wait bound until product compaction is observable. Preserve the metric, failure, stale-read and DuckDB content assertions. Repeat local integration checks and hosted CI.
 
 **Post-fix verification.** The test now advances one heartbeat at a time within the existing 60-second wait and checks zero product delete files in both Prometheus and Iceberg. The full Maven integration build, static analysis, merged coverage, contracts and OpenAPI parity passed on Colima. The production maintenance policy is unchanged.
+
+## 2026-12-15 — M12 traffic generator and measurement helpers
+
+- `plan.md` marks M12 in progress. `architecture.md` records the load profile and verification design. `CHANGELOG.md` records this inventory and test evidence.
+- Root `pom.xml` adds the reactor module. `modules/traffic-generator/pom.xml` configures JDBC, testing, image dependencies and required coverage inputs. `modules/traffic-generator/Dockerfile` runs the generator as a non-root user. `docker-compose.yml` supplies the optional load profile, memory and JVM bounds, database credential and readiness check.
+- In `modules/traffic-generator/src/main/java/com/cdclab/traffic/`, `RetailWorkloadModel.java` allocates deterministic retail operations, `RetailWriter.java` writes related rows atomically, `Workload.java` paces concurrent lanes and `Generator.java` runs the three phases and emits their boundaries.
+- In the corresponding test package, `RetailWorkloadModelTest.java` checks pacing, mix and synthetic IDs. `WorkloadIT.java` verifies PostgreSQL 16 writes, missing-row rejection and concurrency against the lab schema.
+- `scripts/ci/lib/smoke.py` exposes source registration, DuckDB setup and configurable service checks for reuse. `scripts/ci/lib/perf_metrics.py` measures freshness and lag, checks DLQ offsets and compares source and Silver values. `scripts/ci/lib/flash_sale.py` coordinates concurrent polling, resource checks and phase timing. `scripts/ci/tests/performance.bats` covers invalid samples, threshold boundaries, missing partitions, timing and parity.
+
+**Local verification so far.** The initial static check rejected an overly broad exception declaration in the workload loop. Narrowing the declaration to the JDBC, interruption and asynchronous execution exceptions cleared the finding without exclusions. Two unit tests and one PostgreSQL integration test passed. The module covered 118 of 128 lines and 20 of 20 branches. All 133 Bats tests and the Compose budget passed. Colima verified three retained soft deletes, concurrent status reads and the M11 smoke path with all eight tables in 1.99 seconds. This does not certify the five-minute Phase 15 run.
+
+### 2026-12-15 — M12 flash-sale acceptance
+
+- `testing.md` and `architecture.md` record the approved 45,500-change total and why the 500 launches are additional. `README.md` describes local execution, synthetic data and teardown.
+- `scripts/experiments/perf-flash-sale.sh` activates Phase 15 and runs `scripts/ci/lib/flash_sale.py` with a fixed 36,000 paced burst. `RetailWorkloadModelTest.java` verifies the fivefold rate, operation mix and total.
+
+**Fresh Colima acceptance.** The generator completed 45,500 measured changes in 300 seconds. Baseline p95 freshness was 2.837 s. Lag fell to 48 records after 3.37 s of cooldown. API p95 was 13.956 ms. DuckDB matched 36,853 live rows by key and monetary value plus three soft deletes. The DLQ remained empty. Across 23 services peak sampled usage was 4,937.11 MiB with no restarts or OOM kills. All 226 unit tests, 17 integration tests, 133 Bats tests, static analysis, four coverage gates and OpenAPI parity passed. The generator covered 118/128 lines and 20/20 branches.
+
+[PR #20](https://github.com/utkarshmankad/cdc-lab/pull/20) records the M12 checklist in `plan.md` and the PR references in `architecture.md` and `CHANGELOG.md`.

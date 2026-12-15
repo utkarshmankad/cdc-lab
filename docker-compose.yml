@@ -683,6 +683,23 @@ services:
       start_period: 60s
       start_interval: 3s
 
+  traffic-generator:
+    profiles: ["load"]
+    image: cdc-lab/traffic-generator:${CDC_IMAGE_TAG:-local}
+    build: ./modules/traffic-generator
+    mem_limit: 128m
+    networks: [cdc-net]
+    depends_on:
+      postgres-source: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "test", "-p", "/tmp/flash-sale"]
+      interval: 3s
+      timeout: 2s
+      retries: 10
+    environment:
+      JAVA_OPTS: "-Xms48m -Xmx80m -XX:MaxMetaspaceSize=32m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC"
+      CDC_TRAFFIC_GEN_PASSWORD: "${CDC_TRAFFIC_GEN_PASSWORD:?set CDC_TRAFFIC_GEN_PASSWORD in .env}"
+
   # On demand: docker compose --profile ui up -d kafka-ui
   # Topics, messages (Avro decoded), consumer lag, schemas and connectors in the browser. Read-only:
   # every change goes through the control-plane API, which authorizes and audits it.

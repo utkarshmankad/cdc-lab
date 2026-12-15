@@ -132,6 +132,21 @@ curl -X POST http://localhost:8080/api/v1/sources \
 ---
 
 ## 5. Controlled Failure Experiments & Performance Test
+
+### Phase 15 on Colima
+
+Use a fresh isolated stack after Step 2, with Python 3.10+, curl and the same DuckDB download access as Phase 14. The test registers the source. Leave the optional UI profile off.
+
+```bash
+docker compose --profile load build
+docker compose up -d --wait
+docker compose --profile load up -d --wait traffic-generator
+scripts/experiments/perf-flash-sale.sh
+```
+
+The load service waits for the script to start traffic after registration. Two clients poll source status while the generator runs 120 seconds at 60 changes/s, 120 seconds at 300 changes/s plus 500 launch inserts, then 60 seconds at 30 changes/s. The script exits nonzero on any [Phase 15 threshold](testing.md#72-mandatory-passfail-thresholds) failure. It writes synthetic fixtures and checks soft deletion only for its own probe keys. Run `docker compose --profile load down` when finished to stop the stack and keep its volumes.
+
+### Experiment scripts
 Start the on-demand load generator first (`docker compose --profile load up -d traffic-generator`), then run automated experiments from `scripts/experiments/` (see [testing.md](testing.md) for pass/fail criteria):
 1. `connector-outage.sh` — Pause/break source connectivity, verify `CdcConnectorDown` & WAL growth, recover cleanly.
 2. `worker-crash.sh` — `docker kill connect-1`, verify 3-worker Connect rebalance onto `connect-2`/`connect-3`.

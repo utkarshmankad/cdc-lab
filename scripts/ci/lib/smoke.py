@@ -43,8 +43,8 @@ def memory_mib(value):
     return float(match[1]) * 1024 ** (("B", "KiB", "MiB", "GiB", "TiB").index(match[2]) - 2)
 
 
-def check_resources(states, usage):
-    if set(states) != CORE or set(usage) != CORE:
+def check_resources(states, usage, expected=CORE):
+    if set(states) != expected or set(usage) != expected:
         raise RuntimeError("incomplete health or memory sample")
     for name, (status, health, oom, restarts) in states.items():
         if oom or restarts or (status, health) != ("running", "healthy"):
@@ -52,13 +52,13 @@ def check_resources(states, usage):
     total = sum(map(memory_mib, usage.values()))
     if total > 8192:
         raise RuntimeError(f"memory budget exceeded: {total:.2f} MiB")
-    print(f"22 healthy services, no restarts or OOM kills, {total:.2f} MiB", flush=True)
+    print(f"{len(expected)} healthy services, no restarts or OOM kills, {total:.2f} MiB", flush=True)
 
 
-def resources():
-    ids = docker("compose", "ps", "--all", "--quiet", *sorted(CORE)).splitlines()
-    if len(ids) != len(CORE):
-        raise RuntimeError("expected 22 core containers")
+def resources(expected=CORE):
+    ids = docker("compose", "--profile", "load", "ps", "--all", "--quiet", *sorted(expected)).splitlines()
+    if len(ids) != len(expected):
+        raise RuntimeError(f"expected {len(expected)} running services")
     fmt = ('{{.Id}} {{index .Config.Labels "com.docker.compose.service"}} '
            '{{.State.Status}} {{.State.Health.Status}} {{.State.OOMKilled}} {{.RestartCount}}')
     states, names = {}, {}
@@ -71,7 +71,7 @@ def resources():
                        "{{.ID}} {{.MemUsage}}", *ids).splitlines():
         cid, memory = line.split(maxsplit=1)
         usage[names[cid]] = memory
-    check_resources(states, usage)
+    check_resources(states, usage, expected)
 
 
 def request(url, auth=None, data=None, headers=None, expected=200):
@@ -114,7 +114,7 @@ def register():
                 raise RuntimeError("source connector or task failed")
             if detail["status"] == cluster["connectorState"] == "RUNNING" and states == ["RUNNING"]:
                 print("Operator registration and reader status verified", flush=True)
-                return
+                return response["sourceId"]
         time.sleep(2)
     raise RuntimeError("source did not reach RUNNING")
 
@@ -221,7 +221,7 @@ def complete(lines):
     return expected.issubset(lines)
 
 
-def lakehouse(services):
+def prepare_duckdb(services):
     directory = Path("target/smoke").resolve()
     directory.mkdir(parents=True, exist_ok=True)
     command = duckdb_command(directory, services["kafka-1"]["image"])
@@ -237,6 +237,11 @@ ATTACH 'warehouse' AS lake (TYPE iceberg, URI 'http://iceberg-rest:8181', AUTHOR
     env = dict(os.environ, SMOKE_SECRET=services["minio-bootstrap"]["environment"]["MINIO_READONLY_SECRET"])
     query = ("run", "-e", "SMOKE_SECRET", *command[1:])
     docker(*query, data=sql + "SELECT 1 FROM lake.retail_silver.products LIMIT 1;", env=env)
+    return query, sql, env
+
+
+def lakehouse(services):
+    query, sql, env = prepare_duckdb(services)
     register()
     ids = [uuid4() for _ in range(4)]
     docker("exec", "-i", "postgres-source", "sh", "-ec",
