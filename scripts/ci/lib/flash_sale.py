@@ -86,7 +86,9 @@ def monitor(cid, burst_events, workers):
     raise RuntimeError("generator timed out")
 
 
-def run(burst_events):
+def run():
+    # The 500 launch inserts are additional to the 300/s stream (testing.md §7.1).
+    burst_events = 120 * 300
     cid = service_id()
     services = json.loads(smoke.docker("compose", "config", "--format", "json"))["services"]
     duckdb = smoke.prepare_duckdb(services)

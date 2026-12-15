@@ -554,3 +554,10 @@ Add the observability stack: metrics from every service, the three mandatory ale
 - `scripts/ci/lib/smoke.py` exposes source registration, DuckDB setup and configurable service checks for reuse. `scripts/ci/lib/perf_metrics.py` measures freshness and lag, checks DLQ offsets and compares source and Silver values. `scripts/ci/lib/flash_sale.py` coordinates concurrent polling, resource checks and phase timing. `scripts/ci/tests/performance.bats` covers invalid samples, threshold boundaries, missing partitions, timing and parity.
 
 **Local verification so far.** The initial static check rejected an overly broad exception declaration in the workload loop. Narrowing the declaration to the JDBC, interruption and asynchronous execution exceptions cleared the finding without exclusions. Two unit tests and one PostgreSQL integration test passed. The module covered 118 of 128 lines and 20 of 20 branches. All 133 Bats tests and the Compose budget passed. Colima verified three retained soft deletes, concurrent status reads and the M11 smoke path with all eight tables in 1.99 seconds. This does not certify the five-minute Phase 15 run.
+
+### 2026-12-15 — M12 flash-sale acceptance
+
+- `testing.md` and `architecture.md` record the approved 45,500-change total and why the 500 launches are additional. `README.md` describes local execution, synthetic data and teardown.
+- `scripts/experiments/perf-flash-sale.sh` activates Phase 15 and runs `scripts/ci/lib/flash_sale.py` with a fixed 36,000 paced burst. `RetailWorkloadModelTest.java` verifies the fivefold rate, operation mix and total.
+
+**Fresh Colima acceptance.** The generator completed 45,500 measured changes in 300 seconds. Baseline p95 freshness was 2.837 s. Lag fell to 48 records after 3.37 s of cooldown. API p95 was 13.956 ms. DuckDB matched 36,853 live rows by key and monetary value plus three soft deletes. The DLQ remained empty. Across 23 services peak sampled usage was 4,937.11 MiB with no restarts or OOM kills. All 226 unit tests, 17 integration tests, 133 Bats tests, static analysis, four coverage gates and OpenAPI parity passed. The generator covered 118/128 lines and 20/20 branches.

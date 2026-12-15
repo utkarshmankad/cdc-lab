@@ -24,6 +24,20 @@ class RetailWorkloadModelTest {
     check(RetailWorkloadModel.COOLDOWN, 180, 675, 135);
   }
 
+  @Test
+  void flashSaleAddsLaunchesToFiveTimesTheBaselineRate() {
+    var steady = RetailWorkloadModel.BASELINE;
+    var burst = new RetailWorkloadModel.Mix(120, 36000, 0, 40);
+    assertThat(burst.events()).isEqualTo(5 * steady.events());
+    check(burst, 0, 10800, 7200);
+    assertThat(
+            steady.events()
+                + burst.events()
+                + RetailWorkloadModel.LAUNCH_PRODUCTS
+                + RetailWorkloadModel.COOLDOWN.events())
+        .isEqualTo(45500);
+  }
+
   private static void check(RetailWorkloadModel.Mix mix, int catalog, int orders, int markdowns) {
     int updates = 0, placed = 0, prices = 0, events = 0;
     for (int tick = 0; tick < mix.seconds() * 10; tick++) {

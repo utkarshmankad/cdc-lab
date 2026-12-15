@@ -86,6 +86,8 @@ Simulates steady-state retail activity followed by a **5x traffic Flash-Sale Bur
 | **2. Flash-Sale 5x Burst** | 120s | **300 events/sec (5x)** | Batch insert of **500 fresh products** at burst start + continuous rapid `price_changes` + `products.price_cents` markdowns (`40%`) + high-concurrency `orders` & `order_items` (`60%`) |
 | **3. Cooldown & Drain** | 60s | **30 events/sec** | Verify backlog drain, LSN consistency, and memory stabilization |
 
+**M12 counting rule (approved 2026-12-15).** Each modified retail row counts once. An order with its item and a markdown with its history each count twice. The burst adds 500 launch inserts to the 36,000 paced row changes. The five-minute workload totals 7,200 + 36,000 + 500 + 1,800 = **45,500 changes**. The 128 seed products, deletion probes and connector heartbeats are outside that total.
+
 ### 7.2 Mandatory Pass/Fail Thresholds
 | Metric / Check | Pass Threshold |
 |---|---|
