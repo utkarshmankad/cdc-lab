@@ -147,12 +147,20 @@ scripts/experiments/perf-flash-sale.sh
 The load service waits for the script to start traffic after registration. Two clients poll source status while the generator runs 120 seconds at 60 changes/s, 120 seconds at 300 changes/s plus 500 launch inserts, then 60 seconds at 30 changes/s. The script exits nonzero on any [Phase 15 threshold](testing.md#72-mandatory-passfail-thresholds) failure. It writes synthetic fixtures and checks soft deletion only for its own probe keys. Run `docker compose --profile load down` when finished to stop the stack and keep its volumes.
 
 ### Experiment scripts
-Start the on-demand load generator first (`docker compose --profile load up -d traffic-generator`), then run automated experiments from `scripts/experiments/` (see [testing.md](testing.md) for pass/fail criteria):
-1. `connector-outage.sh` — Pause/break source connectivity, verify `CdcConnectorDown` & WAL growth, recover cleanly.
+Start the stack and the on-demand load generator first, then run automated experiments from `scripts/experiments/` (see [testing.md §8](testing.md) for pass/fail criteria):
+```bash
+docker compose up -d --wait
+docker compose --profile load up -d --wait traffic-generator
+scripts/experiments/connector-outage.sh   # about 13 minutes
+scripts/experiments/sink-outage.sh        # about 3 minutes
+```
+Each script registers the source if needed, starts and stops its own load of 60 changes/s, undoes its fault even when it fails or is interrupted, and records the run with its measurements in `GET /api/v1/experiments`. Grafana marks the run on every dashboard. The scripts need the same tools as Phase 15, an empty DLQ and a source in state `RUNNING`.
+
+1. `connector-outage.sh` — Pause the connector and churn `wal_ballast` until `CdcConnectorDown`, `CdcWalRetentionHigh` and `CdcFreshnessP95Breach` all fire; resume, then verify zero data loss and that all three resolve.
 2. `worker-crash.sh` — `docker kill connect-1`, verify 3-worker Connect rebalance onto `connect-2`/`connect-3`.
 3. `schema-evolution.sh` — Verify `BACKWARD`/`FORWARD`/`FULL`/`NONE`/`*_TRANSITIVE` modes + Iceberg expand-and-contract DDL.
 4. `incremental-snapshot.sh` — Trigger `debezium_signal` incremental snapshot during live writes and verify Silver LSN guard prevents stale overwrites.
-5. `sink-outage.sh` — Stop `cdc-sink`, verify lag accumulation & idempotent catch-up on restart.
+5. `sink-outage.sh` — Stop `cdc-sink` for 60 s, verify lag accumulation, then zero offset loss & idempotent catch-up on restart.
 6. `perf-flash-sale.sh` — Execute baseline + **5x Flash-Sale Burst** (500 new products + rapid `price_changes` + `orders` spikes).
 
 ---

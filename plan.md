@@ -409,17 +409,19 @@ M04 and M07 depend only on M03, so they may proceed in parallel. M10 needs both 
 ## Stage 7 — Failure experiments
 
 ### M13 — Experiments 1 and 5: connector outage and sink outage
-- **Status:** PENDING
+- **Status:** DONE (PR #22)
 - **Depends on:** M12
 - **Branch:** `feat/m13-experiments-outages`
 - **Sub-milestones:**
-  - [ ] M13.1 — `scripts/experiments/lib/` shared helpers for alert polling (Alertmanager API), lag, freshness, DuckDB parity and result recording (experiment-runs API).
-  - [ ] M13.2 — `wal-ballast.sh`: churns `wal_ballast` until retained WAL > 1.1 GiB.
-  - [ ] M13.3 — `connector-outage.sh` ([testing.md §8.1](testing.md)): pause for at least 3 minutes, assert all 3 alerts fire, resume, then check zero data loss and that all alerts resolve.
-  - [ ] M13.4 — `sink-outage.sh` ([testing.md §8.5](testing.md)): stop `cdc-sink` for 60 s, lag builds, restart, assert zero offset loss and idempotent catch-up.
-  - [ ] M13.5 — Runbooks in [debugging.md](debugging.md) cross-checked against the observed alerts.
+  - [x] M13.1 — `scripts/experiments/lib/` shared helpers for alert polling (Alertmanager API), lag, freshness, DuckDB parity and result recording (experiment-runs API).
+  - [x] M13.2 — `wal-ballast.sh`: churns `wal_ballast` until retained WAL > 1.1 GiB.
+  - [x] M13.3 — `connector-outage.sh` ([testing.md §8.1](testing.md)): pause for at least 3 minutes, assert all 3 alerts fire, resume, then check zero data loss and that all alerts resolve.
+  - [x] M13.4 — `sink-outage.sh` ([testing.md §8.5](testing.md)): stop `cdc-sink` for 60 s, lag builds, restart, assert zero offset loss and idempotent catch-up.
+  - [x] M13.5 — Runbooks in [debugging.md](debugging.md) cross-checked against the observed alerts.
 - **Done when:**
-  - [ ] Both scripts pass three runs in a row locally and in the nightly workflow.
+  - [x] Both scripts pass three runs in a row locally and in the nightly workflow.
+- **PR:** [PR #22](https://github.com/utkarshmankad/cdc-lab/pull/22)
+- **Verification:** Each script passed three runs in a row on a fresh Colima VM and three in a row in the nightly job on GitHub runners ([run 49477108587](https://github.com/utkarshmankad/cdc-lab/actions/runs/49477108587), started manually with owner approval). All three alerts fired within 366 s of the pause and resolved within 334 s of the resume. No Kafka offset was missing from Bronze, Silver equalled the source, and the DLQ stayed empty. Runbooks A, C, D and H were corrected.
 
 ### M14 — Experiments 2 and 4: worker crash and incremental snapshot
 - **Status:** PENDING

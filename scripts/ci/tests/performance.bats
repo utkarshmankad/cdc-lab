@@ -40,7 +40,7 @@ rejects(metrics.offsets,"\n".join(lag+dlq)[:-1]+"1")'
 
 @test "parity rejects price drift, lost deletes, duplicates and stale keys at equal counts" {
   probe '
-source={(t,"key"):10 for t in metrics.TABLES}
+source={(t,"key"):"10" for t in metrics.TABLES}
 deleted={("products","gone")}
 rows=[f"{t},key,10,false,42" for t in metrics.TABLES]+["products,gone,,true,43"]
 metrics.compare(source,deleted,rows)

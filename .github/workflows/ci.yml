@@ -13,6 +13,12 @@ on:
   schedule:
     - cron: "0 2 * * *"
   workflow_dispatch:
+    inputs:
+      experiment_rounds:
+        description: Consecutive rounds of the failure experiments
+        type: choice
+        options: ["1", "3"]
+        default: "1"
 
 permissions:
   contents: read
@@ -164,7 +170,7 @@ jobs:
       - name: Shell scripts (shellcheck)
         run: find scripts -type f -name '*.sh' -print0 | xargs -0 --no-run-if-empty shellcheck
       - name: CI script syntax (python)
-        run: python -m py_compile scripts/ci/lib/*.py
+        run: python -m py_compile scripts/ci/lib/*.py scripts/experiments/lib/*.py
       - name: CI script tests (bats)
         run: bats scripts/ci/tests/
       - name: Set up Java (when a Maven project exists)
@@ -651,7 +657,7 @@ jobs:
   nightly-experiments:
     name: Nightly failure experiments
     needs: [phase-01-detect, phase-12-container]
-    if: ${{ github.event_name == 'schedule' && !failure() && !cancelled() && needs.phase-01-detect.outputs.run_14 == 'true' }}
+    if: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && !failure() && !cancelled() && needs.phase-01-detect.outputs.run_14 == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -671,23 +677,43 @@ jobs:
           if [[ -f module-images.tar ]]; then docker load -i module-images.tar; fi
           cp .env.example .env
           docker compose up -d --wait
-          docker compose --profile load up -d traffic-generator
+          docker compose --profile load up -d --wait traffic-generator
       - name: Run the 5 controlled failure experiments (testing.md section 8)
+        env:
+          ROUNDS: ${{ inputs.experiment_rounds || '1' }}
         run: |
           # Experiments land one milestone at a time (plan.md M13-M15); each runs nightly from the day it exists.
           missing=()
           for experiment in connector-outage sink-outage worker-crash incremental-snapshot schema-evolution; do
             script="scripts/experiments/${experiment}.sh"
             if [[ ! -f "$script" ]]; then missing+=("$experiment"); continue; fi
-            echo "::group::${experiment}"
-            "$script"
-            echo "::endgroup::"
+            for (( round = 1; round <= ROUNDS; round++ )); do
+              echo "::group::${experiment} ${round}/${ROUNDS}"
+              "$script"
+              echo "::endgroup::"
+            done
           done
           if (( ${#missing[@]} )); then
             echo "Not yet implemented (see plan.md): ${missing[*]}" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
+      - name: Collect and redact compose logs
+        if: ${{ always() }}
+        run: |
+          mkdir -p ci-logs
+          docker compose --profile '*' logs --no-color >ci-logs/compose.log 2>&1 || true
+          docker stats --no-stream >ci-logs/docker-stats.txt 2>&1 || true
+          scripts/ci/redact-logs.sh ci-logs
+      - name: Upload logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: experiment-logs
+          path: ci-logs/
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Open ci-nightly-failure issue
-        if: ${{ failure() }}
+        # A manual run reports to whoever started it and must not block a release.
+        if: ${{ failure() && github.event_name == 'schedule' }}
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

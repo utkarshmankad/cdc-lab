@@ -585,3 +585,47 @@ The sink-outage experiment of M13 showed that a planned stop aborts the batch in
 **Post-fix verification.** The sink-outage experiment ran three times against the fixed image on a full Colima stack under load. Each stop ended with status 0, no batch failed, and Bronze held 6,841, 6,865 and 6,972 Kafka offsets with no redelivered copy. Silver matched the source in all three runs. All 228 unit tests, 17 integration tests, SpotBugs, style checks and the four coverage gates passed. 132 of 133 Bats tests passed locally; the alert-rule test needs `promtool`, which this host lacks, and runs in Phase 4.
 
 **PR:** [PR #21](https://github.com/utkarshmankad/cdc-lab/pull/21).
+
+## 2026-12-15 — M13 connector and sink outage experiments
+
+| File | Change and reason |
+|---|---|
+| `scripts/experiments/connector-outage.sh` | New. Entry point of experiment 1. |
+| `scripts/experiments/sink-outage.sh` | New. Entry point of experiment 5. |
+| `scripts/experiments/wal-ballast.sh` | New. Churns `wal_ballast` until the slot retains more than 1.1 GiB, with an upper bound. |
+| `scripts/experiments/lib/experiment.py` | New. Shared helpers: load, alert polling, lag, freshness, offset and Bronze checks, result recording. |
+| `scripts/experiments/lib/connector_outage.py` | New. Pause, three alerts, resume, slot drain, data check, alert resolution. |
+| `scripts/experiments/lib/sink_outage.py` | New. Stop, growing lag, restart, offset check, catch-up under load, data check. |
+| `scripts/ci/lib/perf_metrics.py` | Compare all changing columns instead of one amount per table, which also tightens Phase 15. Expose the exporter text and the row count for reuse. |
+| `scripts/ci/lib/smoke.py` | Let `request` send a given HTTP method, for the PATCH of an experiment. |
+| `scripts/ci/lib/workflow_guard.py` | Require that the experiment job runs on the nightly and manual events only. |
+| `scripts/ci/tests/experiments.bats` | New. Tests of the helper logic and of `wal-ballast.sh`. |
+| `scripts/ci/tests/performance.bats`, `scripts/ci/tests/repo_guards.bats` | Adapt to the stricter comparison; test the new guard rule. |
+| `.github/workflows/ci.yml` | Accept manual runs with 1 or 3 rounds, wait for the load generator, upload redacted logs, compile the new Python files in Phase 4. |
+| `.github/ci-cd-rules.md` | Describe manual experiment runs (owner-approved 2026-12-15). |
+| `debugging.md` | Correct Runbooks A, C, D and H against the observed alerts; add the observed alert times. |
+| `testing.md`, `README.md`, `architecture.md`, `plan.md`, `CHANGELOG.md` | Describe the measurements, the usage, the design, the milestone status and this inventory. |
+
+**Tentative RCAs.**
+- *Incomplete partition metrics on a fresh stack:* Debezium creates a topic with its first event, so empty tables have none. The experiments now write one change per table first (High confidence; the exporter listed only the heartbeat topic).
+- *`wal-ballast.sh` refused a paused connector:* it expected an inactive slot, as Runbooks A and C said. A 45 s probe showed `active = true` with a frozen `confirmed_flush_lsn` while the connector was `PAUSED`. Script and runbooks are corrected (High confidence).
+- *First hosted run failed after 2 s:* the workflow did not wait for the load generator, which was still `starting`. The job now uses `--wait` (High confidence).
+- *Redelivered Bronze rows after a planned sink stop:* a shutdown-order fault in the sink, fixed separately in [PR #21](https://github.com/utkarshmankad/cdc-lab/pull/21). At-least-once delivery allows these copies, and Silver was correct every time.
+
+- *Second hosted run lost its load 40 s after the WAL ballast:* the checkpoint that the ballast caused stalled the disk, and the generator aborts when one commit takes longer than a second. The ballast is now spread over time, and the load starts again after such an abort, at most three times. Freezing PostgreSQL for 2.5 s reproduced the abort locally, and the next hosted run hit and reported one (High confidence).
+- *Two hosted jobs failed outside the project:* Maven Central answered 429 in Phase 12, and the registry of the MinIO client refused a token in Phase 14. Both passed later without a change.
+
+**Verification with the final scripts**, three runs in a row of each experiment in both environments:
+
+| Check | Colima, connector | Colima, sink | GitHub, connector | GitHub, sink |
+|---|---|---|---|---|
+| Fault | paused 366–378 s | stopped 60 s | paused 352–360 s | stopped 60 s |
+| Effect | all three alerts, 1.10–1.11 GiB of WAL | lag grew by 3,610–3,648 | all three alerts, 1.11–1.12 GiB of WAL | lag grew by 3,623–3,630 |
+| Recovery | slot drained in 19–31 s, alerts resolved in 331–334 s | caught up in 13–15 s | slot drained in 13–28 s, alerts resolved in 331–332 s | caught up in 22–29 s |
+| Kafka offsets, none missing in Bronze | 24,001–25,950 | 6,972–7,152 | 23,290–24,338 | 8,109–8,457 |
+| Silver against the source | identical | identical | identical | identical |
+| Load restarts after a stall | 0 | 0 | 1 in round 1 | 0 |
+
+The hosted results are from [run 49477108587](https://github.com/utkarshmankad/cdc-lab/actions/runs/49477108587), in which all applicable phases and the CI gate passed as well. No DLQ record, container restart or OOM kill occurred. All 145 Bats tests, shellcheck, actionlint, gitleaks, the PII, forbidden-file and workflow guards and the Compose budget passed. The milestone changes no Java code.
+
+**PR:** [PR #22](https://github.com/utkarshmankad/cdc-lab/pull/22).

@@ -74,8 +74,8 @@ def resources(expected=CORE):
     check_resources(states, usage, expected)
 
 
-def request(url, auth=None, data=None, headers=None, expected=200):
-    req = Request(url, data=data, headers=headers or {})
+def request(url, auth=None, data=None, headers=None, expected=200, method=None):
+    req = Request(url, data=data, headers=headers or {}, method=method)
     if auth:
         req.add_header("Authorization", auth)
     with urlopen(req, timeout=10) as response:
