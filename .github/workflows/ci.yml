@@ -677,7 +677,7 @@ jobs:
           if [[ -f module-images.tar ]]; then docker load -i module-images.tar; fi
           cp .env.example .env
           docker compose up -d --wait
-          docker compose --profile load up -d traffic-generator
+          docker compose --profile load up -d --wait traffic-generator
       - name: Run the 5 controlled failure experiments (testing.md section 8)
         env:
           ROUNDS: ${{ inputs.experiment_rounds || '1' }}

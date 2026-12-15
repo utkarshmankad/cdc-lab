@@ -204,7 +204,7 @@ A pull request's workflow run uses the PR's own `ci.yml`. Running the Phase 1 an
 ---
 
 ## 6. Nightly Extended Run
-In addition to all 16 phases (no path filtering), the nightly run starts `traffic-generator` (`docker compose --profile load up -d traffic-generator`) and executes the 5 controlled failure experiments in `scripts/experiments/` ([testing.md §8](../testing.md)):
+In addition to all 16 phases (no path filtering), the nightly run starts `traffic-generator` (`docker compose --profile load up -d --wait traffic-generator`) and executes the 5 controlled failure experiments in `scripts/experiments/` ([testing.md §8](../testing.md)):
 `connector-outage.sh`, `worker-crash.sh`, `schema-evolution.sh`, `incremental-snapshot.sh`, `sink-outage.sh`.
 
 - Experiments are **not** a PR merge gate (runtime and fault injection make them unsuitable per-PR), but a nightly failure automatically opens a GitHub issue labelled `ci-nightly-failure` (`issues: write` on that job only).
