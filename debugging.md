@@ -66,12 +66,12 @@ Before applying remediation, record a **Tentative RCA** based on the findings ga
 ## 4. Failure Runbooks & Tentative RCA Mapping
 
 ### Runbook A: `CdcConnectorDown` / Task `FAILED`
-- **Typical Findings:** `GET /sources/{id}` shows `connectorState=PAUSED` or task `state=FAILED` with stack trace; `pg_replication_slots.active = false`.
+- **Typical Findings:** `GET /sources/{id}` shows `connectorState=PAUSED` or task `state=FAILED` with stack trace. A failed or stopped task releases the slot (`pg_replication_slots.active = false`). A **paused** connector does not: Debezium keeps its replication connection, so `active` stays `true` and the task can still report `RUNNING`. The sign of a pause is a `confirmed_flush_lsn` that no longer moves.
 - **Tentative RCA Matrix:**
   - *If task trace shows `PSQLException: Connection refused`:* `postgres-source` unreachable or restarted (*High confidence*).
   - *If task trace shows `replication slot "..." is active for PID`:* Transient rebalance overlap after worker crash (*High confidence*).
   - *If `connectorState=PAUSED`:* Intentional operator/API pause (*High confidence*).
-- **Safe Remediation:** Restore `postgres-source` if down; call `POST /api/v1/sources/{id}/resume` (or Connect `/restart?includeTasks=true`); verify slot turns `active=true` and `CdcConnectorDown` resolves.
+- **Safe Remediation:** Restore `postgres-source` if down; call `POST /api/v1/sources/{id}/resume` (or Connect `/restart?includeTasks=true`); verify that the slot is `active=true`, that `confirmed_flush_lsn` moves again and that `CdcConnectorDown` resolves.
 
 ### Runbook B: Kafka Connect Worker Crash (`connect-1..3`)
 - **Typical Findings:** One of `connect-1..3` exited (`ExitCode=137` if OOM, or `SIGKILL`); `count(up{job="kafka-connect"}) == 2`; rebalance spikes in Dashboard 2.
@@ -83,8 +83,9 @@ Before applying remediation, record a **Tentative RCA** based on the findings ga
 ### Runbook C: `CdcWalRetentionHigh` (Retained WAL > 1 GiB)
 - **Typical Findings:** `pg_replication_slot_wal_retained_bytes > 1073741824`; `confirmed_flush_lsn` lags far behind `pg_current_wal_lsn()`.
 - **Tentative RCA Matrix:**
-  - *If slot `active=false`:* Connector is down/paused (see Runbook A) (*High confidence*).
-  - *If slot `active=true` and `cdc_heartbeat` is stale:* Kafka broker `min.insync.replicas=2` blocked (2+ brokers down) or Schema Registry unreachable (*High confidence*).
+  - *If slot `active=false`:* The connector task is down or the connector is deleted (see Runbook A) (*High confidence*).
+  - *If slot `active=true` and `connectorState=PAUSED`:* Operator/API pause; the slot stays active (see Runbook A) (*High confidence*).
+  - *If slot `active=true`, the connector is `RUNNING` and `cdc_heartbeat` is stale:* Kafka broker `min.insync.replicas=2` blocked (2+ brokers down) or Schema Registry unreachable (*High confidence*).
   - *If slot `active=true` and traffic is idle:* Debezium heartbeat not advancing slot on an idle DB (*Medium confidence*).
 - **Safe Remediation:** Fix downstream Connect/Kafka blocker so `confirmed_flush_lsn` advances naturally; verify `cdc_heartbeat` updates every 15s; NEVER drop the slot unless abandoning the lab environment intentionally.
 
@@ -96,6 +97,7 @@ Before applying remediation, record a **Tentative RCA** based on the findings ga
   - *If `RestartCount` of `cdc-sink` is above 0 and lag climbs in steps:* OOM crash loop, see Runbook H (*High confidence*). The container reports `healthy` and `OOMKilled=false` between kills.
   - *If `cdc-sink` running with high commit latency:* Oversized Iceberg Silver merge batch or MinIO I/O bottleneck (*Medium confidence*).
 - **Safe Remediation:** Restore `minio` / `iceberg-rest` / `cdc-sink`; monitor linear lag drain on Dashboard 1; confirm `cdc-sink` resumes cleanly from last committed offset without Silver LSN corruption.
+- **After the recovery:** the alert stays active for 5 to 6 minutes although the lag is 0. The p95 looks back 5 minutes, and the events of the backlog were minutes old when they reached Silver. Judge the recovery by the lag and the heartbeat age.
 
 ### Runbook E: Schema Registry Rejection & Poison Pills (`cdc.dlq`)
 - **Typical Findings:** `schema_registry_compatibility_errors_total` incremented; connector task `FAILED` with an `io.confluent...SchemaRegistryException`/`409 Incompatible schema` trace (and `CdcConnectorDown` firing); or `cdc-sink` DLQ counter > 0 with `/api/v1/dlq` showing `SerializationException` or missing field.
@@ -125,7 +127,8 @@ Before applying remediation, record a **Tentative RCA** based on the findings ga
 Written after [incident #16](https://github.com/utkarshmankad/cdc-lab/issues/16). The full record is at the end of this runbook. The sink has compacted its own tables since then (Decision D17 in [architecture.md §4.2](architecture.md)), so this situation now means that maintenance has stopped or cannot keep up.
 
 #### H.1 Symptoms
-- `CdcSinkRestarting` fires within seconds of the second restart, and `CdcConsumerLagGrowing` about a minute after the lag passes 10,000.
+- `CdcSinkRestarting` fires within seconds of the second restart. It counts every start, so two planned restarts within 15 minutes fire it as well; `RestartCount` stays 0 then.
+- `CdcConsumerLagGrowing` fires about a minute after the lag passes 10,000.
 - On Dashboard 3, "Iceberg Files per Table" only rises. Healthy tables look like a saw-tooth.
 - `CdcFreshnessP95Breach` fires. "Total Consumer Lag" rises in steps and never falls.
 - "Iceberg Commit Latency & Snapshot Rate" drops to zero. Commit latency and the freshness percentiles go **blank**. These panels are rates over 1 minute, and without commits there is nothing to calculate. Grafana is not broken. Read the heartbeat age and the lag instead.
@@ -291,3 +294,19 @@ All times are UTC. All data is synthetic.
 - **Freshness (p95):** 4 to 6 s at up to 150 events per second. During bursts of 600 events per second and more it rose to about 50 s and recovered within two minutes.
 - **Limit found:** about 420 events per second is what the sink can sustain. Lag stayed near 7,000 and the p95 near 22 s, and the number of files still grew slowly. The performance test (M12) has to judge this.
 - **Not cleaned up:** metadata files that were already orphaned before the fix stay in MinIO. `docker compose down -v` removes them with all other data.
+
+---
+
+## 5. Alerts Observed in the Failure Experiments
+The outage experiments ([testing.md §8](testing.md)) check these runbooks against the running stack. Times are seconds after the fault, from the start time of the alert; Alertmanager and the alert history of the API show it about 15 s later.
+
+| Fault | Alert | Fired after | Resolved after the recovery | Runbook |
+|---|---|---:|---:|---|
+| Connector paused | `CdcConnectorDown` | 72 s | 13 s | A |
+| Connector paused, `wal_ballast` churned from 87 s on | `CdcWalRetentionHigh` | 177 s | 43 s | C |
+| Connector paused | `CdcFreshnessP95Breach` | 357 s | 313 s | D |
+| `cdc-sink` stopped for 60 s | none of the mandatory alerts | – | – | D |
+| `cdc-sink` stopped a second time within 15 minutes | `CdcSinkRestarting` | at the second start | 15 minutes after the first start | H |
+
+- **A 60 s sink outage raises no mandatory alert.** The lag reaches about 4,000 records at 60 changes/s, below the 10,000 of `CdcConsumerLagGrowing`, and the heartbeat age stays far below 300 s.
+- **After a pause of about 6 minutes** the slot drains 1.1 GiB of WAL within about 20 s. Most of it is ballast, which the publication filters out.

@@ -108,6 +108,13 @@ Automated scripts in `scripts/experiments/` verify all 5 failure experiments fro
 4. **Incremental Snapshot During Live Streaming:** Trigger `POST /api/v1/sources/{id}/snapshots` while `traffic-generator` rapidly updates overlapping PKs -> assert every overlapping PK in Silver equals the source's final value (DuckDB vs source), no Silver row's `source_commit_lsn` ever decreases, and record `skipped_snapshot_behind_live` (may legitimately be `0`, since Debezium already drops chunk rows modified inside a snapshot window). The skip path itself is proven deterministically by `SilverLsnGuardTest`. Rule: Decision D16 as amended in M06 ([architecture.md §4.2](architecture.md)).
 5. **Sink Outage:** Stop `cdc-sink` for 60s under load -> assert Kafka lag accumulates -> restart `cdc-sink` -> assert zero offset loss, full lag drain, and LSN-guarded idempotent catch-up.
 
+**How the outage experiments measure this (M13).**
+- **Alerts:** polled from the Alertmanager API. The delay is the start time of the alert minus the time of the pause, both from the clock of the stack. The alert history of the Control-Plane API must also hold a `firing` and a `resolved` event for each of the three alerts.
+- **Zero offset loss:** committed offsets never move backwards, and Bronze holds every Kafka offset produced since the start of the experiment. Redelivered copies are allowed and reported.
+- **Zero data loss and no duplicates:** after the load has stopped, Silver equals `postgres-source` by key and by the changing columns of all four retail tables, every key occurs once, and three rows deleted during the outage are soft-deleted.
+- **Lag:** must grow by at least 1,800 records in the 60 s sink outage, return to its level from before the outage while the load continues, and fall below 50 after the load has stopped.
+- **Always:** the DLQ stays empty, no container restarts or is OOM-killed, and total memory stays within 8,192 MiB.
+
 ### Phase 8 rollout approved on 2026-12-12
 
 M07 activates generated OpenAPI parity and full error-catalogue equality. M08 extends parity to lifecycle operations. M09 introduces the schema compatibility endpoint and requires the complete seven-mode Avro suite through that endpoint in the contracts profile. Every implemented contract remains subject to Phase 8.

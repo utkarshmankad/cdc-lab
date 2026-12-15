@@ -432,3 +432,13 @@ The Java workload uses one inventory connection and two concurrent order connect
 - **Impact:** no duplicate Bronze rows after a planned stop. The exit status of a planned stop is 0 instead of 143. Offsets still move only after the lakehouse commit, and a killed sink still replays its last batch (at-least-once).
 
 **PR:** [PR #21](https://github.com/utkarshmankad/cdc-lab/pull/21).
+
+### 2026-12-15 — M13 outage experiments
+
+`scripts/experiments/connector-outage.sh` and `sink-outage.sh` run against the normal stack from the host. Their shared helpers are in `scripts/experiments/lib/` and reuse the probes of Phases 14 and 15 in `scripts/ci/lib/`. No service, port, credential or memory limit is added.
+
+- **Faults go through the public interfaces:** the connector is paused and resumed with the Control-Plane API, the sink is stopped with Compose. Every script undoes its fault when it fails or is terminated.
+- **Load:** the `load` profile is unchanged. The scripts restart the 5-minute workload back to back with a 60 changes/s second phase, and recreate the idle generator at the end.
+- **A paused connector keeps its slot active.** Observed on Debezium 3.7.1. `wal-ballast.sh` therefore cannot use `active` to detect the pause; it stops after 128 batches (about 2 GiB of WAL) if the retained WAL does not reach the target.
+- **Records:** each run is stored through the experiment endpoints with its measurements, which also drives the Grafana annotations.
+- **Manual nightly runs (owner-approved):** the `nightly-experiments` job also accepts `workflow_dispatch`, so experiments can be proven on hosted runners before a merge ([.github/ci-cd-rules.md §6](.github/ci-cd-rules.md)). No phase or gate changes.
