@@ -430,3 +430,5 @@ The Java workload uses one inventory connection and two concurrent order connect
 - **Rationale:** the JVM runs all shutdown hooks at the same time. Iceberg 1.12.0 registers one for its shared worker pool, so the last batch of a planned stop was rejected halfway and replayed at the next start.
 - **Alternative considered:** a worker pool owned by the sink. Iceberg also uses its shared pool in places that accept no other, so a part of the problem would remain.
 - **Impact:** no duplicate Bronze rows after a planned stop. The exit status of a planned stop is 0 instead of 143. Offsets still move only after the lakehouse commit, and a killed sink still replays its last batch (at-least-once).
+
+**PR:** [PR #21](https://github.com/utkarshmankad/cdc-lab/pull/21).

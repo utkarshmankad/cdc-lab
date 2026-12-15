@@ -583,3 +583,5 @@ The sink-outage experiment of M13 showed that a planned stop aborts the batch in
 - **Root cause:** the hook of the pool and the hook of the sink run at the same time (High confidence; the hook-only case of `StopSignalTest` reproduces it).
 
 **Post-fix verification.** The sink-outage experiment ran three times against the fixed image on a full Colima stack under load. Each stop ended with status 0, no batch failed, and Bronze held 6,841, 6,865 and 6,972 Kafka offsets with no redelivered copy. Silver matched the source in all three runs. All 228 unit tests, 17 integration tests, SpotBugs, style checks and the four coverage gates passed. 132 of 133 Bats tests passed locally; the alert-rule test needs `promtool`, which this host lacks, and runs in Phase 4.
+
+**PR:** [PR #21](https://github.com/utkarshmankad/cdc-lab/pull/21).
