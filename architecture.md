@@ -473,3 +473,5 @@ The Java workload uses one inventory connection and two concurrent order connect
 - **Fixed evolution:** the CLI takes no column name. The specifications name one evolution, and a general DDL tool would need input validation and wider review.
 - **Repeated experiment runs:** the script first clears and drops the column of an earlier run in the source, so that each run evolves the stream again. The values become `NULL` before the drop, because dropping a column emits no change events. The column stays in Silver, which is only ever expanded.
 - **Credentials:** only the one-off container receives the `schema_evolver` password and the `cdc-operator` client secret, by `docker compose run -e`. The long-running load keeps its DML-only account ([security.md §4](security.md)). A separate Compose service would have used 128 MiB of the memory budget.
+
+**PR:** [PR #24](https://github.com/utkarshmankad/cdc-lab/pull/24).

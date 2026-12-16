@@ -702,3 +702,7 @@ Automate failure experiment 3: add a column to the source, the stream and the la
 - Phase 14 and Phase 15 passed: API p95 14 ms, all 36,853 live rows identical, 4,463 MiB of memory at most.
 - Maven: 235 unit tests, 19 integration tests (11 of them also as the contract suite), Spotless, Checkstyle, SpotBugs with FindSecBugs, OpenAPI parity and the coverage gate pass.
 - All 165 Bats tests pass (the Prometheus rule test ran in the pinned image, because `promtool` is not installed on the host), as do shellcheck, actionlint, gitleaks on the changes, the PII, forbidden-file and workflow guards and the Compose budget.
+
+**Verification on GitHub runners** ([run 49743190825](https://github.com/utkarshmankad/cdc-lab/actions/runs/49743190825)): three rounds of all five experiments passed, 15 of 15, as did all applicable phases and the CI gate. In the three schema evolution rounds the column was visible after 4.5–6.0 s and `schema-evolve` took 2.0–2.3 s. The load restarted once, in the third connector outage, which the experiment allows.
+
+**PR:** [PR #24](https://github.com/utkarshmankad/cdc-lab/pull/24).
