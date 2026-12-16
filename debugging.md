@@ -76,9 +76,11 @@ Before applying remediation, record a **Tentative RCA** based on the findings ga
 ### Runbook B: Kafka Connect Worker Crash (`connect-1..3`)
 - **Typical Findings:** One of `connect-1..3` exited (`ExitCode=137` if OOM, or `SIGKILL`); `count(up{job="kafka-connect"}) == 2`; rebalance spikes in Dashboard 2.
 - **Tentative RCA Matrix:**
-  - *If `OOMKilled=true`:* Connect JVM heap + native buffers exceeded `512 MiB` `mem_limit` (*High confidence*).
+  - *If `OOMKilled=true`:* Connect JVM heap + native buffers exceeded `512 MiB` `mem_limit` (*High confidence*). Incremental snapshots fill the worker that runs the task; check that it has the settings of [architecture.md §7](architecture.md). With the earlier heap of 304 MiB, repeated snapshots led to this kill (M14).
   - *If `ExitCode=137` without OOM or manual kill:* External container termination / Experiment #2 (*High confidence*).
 - **Safe Remediation:** Verify remaining 2 workers rebalanced Task 0 and lag is draining; restart the crashed worker container (`docker compose up -d connect-1`) to restore full 3-worker HA redundancy.
+- **What to expect:** until the group rebalances, the API still reports the task as `RUNNING` on the dead worker, so compare its `workerId` with the containers. No mandatory alert fires (section 5). The new owner repeats the changes since the last committed source offset, at most about 10 s of them. They appear twice in Bronze and once in Silver.
+- **Same situation for one ZooKeeper node or one broker:** the pipeline keeps running, and the node has to be started by hand (`docker compose up -d zookeeper-1`). Wait at least 20 s after a broker died before you start it: its ZooKeeper session must expire first, or it exits again. Do not touch a second node of the same tier until `kafka_topic_partition_in_sync_replica` is 3 for every partition.
 
 ### Runbook C: `CdcWalRetentionHigh` (Retained WAL > 1 GiB)
 - **Typical Findings:** `pg_replication_slot_wal_retained_bytes > 1073741824`; `confirmed_flush_lsn` lags far behind `pg_current_wal_lsn()`.
@@ -307,6 +309,8 @@ The outage experiments ([testing.md §8](testing.md)) check these runbooks again
 | Connector paused | `CdcFreshnessP95Breach` | 349–366 s | 313–315 s | D |
 | `cdc-sink` stopped for 60 s | none of the mandatory alerts | – | – | D |
 | `cdc-sink` stopped a second time within 15 minutes | `CdcSinkRestarting` | at the second start | when fewer than two starts lie within 15 minutes | H |
+| One Connect worker, ZooKeeper node or broker killed | none of the mandatory alerts | – | – | B |
 
+- **Losing one node of a tier** (M14, on Colima and GitHub runners): the task ran on another worker after 11–24 s, a new ZooKeeper leader was elected within 1.4 s, and the other brokers led every partition after 14–22 s.
 - **A 60 s sink outage raises no mandatory alert.** The lag reaches about 4,000 records at 60 changes/s, below the 10,000 of `CdcConsumerLagGrowing`, and the heartbeat age stays far below 300 s.
 - **After a pause of about 6 minutes** the slot drains 1.1 GiB of WAL within 8 to 31 s. Most of it is ballast, which the publication filters out.

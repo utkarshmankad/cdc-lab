@@ -83,3 +83,16 @@ sys.exit(0 if published == included and "public.debezium_signal" in included and
   run grep -E 'curl [^|]*http://' "$DOCKERFILE"
   [ "$status" -eq 1 ]
 }
+
+@test "every Connect worker keeps the memory settings that fit its limit" {
+  run docker compose --env-file "$REPO_ROOT/.env.example" -f "$REPO_ROOT/docker-compose.yml" config --format json
+  [ "$status" -eq 0 ]
+  python3 -I -c '
+import json, sys
+services = json.load(sys.stdin)["services"]
+for n in (1, 2, 3):
+    worker = services[f"connect-{n}"]
+    assert int(worker["mem_limit"]) == 512 * 1024 ** 2
+    assert worker["environment"]["KAFKA_HEAP_OPTS"] == "-Xms256m -Xmx256m"
+    assert worker["environment"]["MALLOC_ARENA_MAX"] == "2"' <<<"$output"
+}

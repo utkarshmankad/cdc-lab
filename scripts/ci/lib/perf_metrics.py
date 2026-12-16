@@ -15,6 +15,10 @@ TABLES = {
     "price_changes": ("price_change_id", "old_price_cents||':'||new_price_cents"),
 }
 TOPICS = {f"cdc.public.{table}" for table in (*TABLES, "cdc_heartbeat")}
+# psql as the load role. The password is expanded inside the container.
+PSQL = ("exec", "-i", "postgres-source", "sh", "-ec",
+        'export PGPASSWORD="$CDC_TRAFFIC_GEN_PASSWORD"; '
+        'exec psql -XqAt -v ON_ERROR_STOP=1 -h 127.0.0.1 -U traffic_gen_user -d retail')
 
 
 def threshold(value, limit, label):
@@ -71,10 +75,7 @@ def lag_now():
 
 
 def postgres(sql):
-    return smoke.docker("exec", "-i", "postgres-source", "sh", "-ec",
-                        'export PGPASSWORD="$CDC_TRAFFIC_GEN_PASSWORD"; '
-                        'exec psql -XqAt -v ON_ERROR_STOP=1 -h 127.0.0.1 -U traffic_gen_user -d retail',
-                        data=sql)
+    return smoke.docker(*PSQL, data=sql)
 
 
 def delete_probes():

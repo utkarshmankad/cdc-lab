@@ -81,7 +81,8 @@ class Recording:
 
     def __init__(self, kind, source):
         self.summary = {}
-        self.id = post("/experiments", {"experimentType": kind, "sourceId": source}, 201)["experimentId"]
+        run = post("/experiments", {"experimentType": kind, "sourceId": source}, 201)
+        self.id, self.started = run["experimentId"], epoch(run["startedAt"])
         log(f"Recorded {kind} run {self.id}")
 
     def finish(self, status):
@@ -124,6 +125,14 @@ def alert_history():
     return [event for name in ALERTS for event in get(f"/alerts?alertName={name}&limit=100")["items"]]
 
 
+def no_alert_since(since):
+    """A fault that the cluster tolerates must not raise a mandatory alert."""
+    raised = {event["alertName"] for event in alert_history() if epoch(event["startsAt"]) >= since}
+    raised |= set(alerts_now())
+    if raised:
+        raise RuntimeError(f"mandatory alerts fired during the experiment: {sorted(raised)}")
+
+
 # Metrics ---------------------------------------------------------------------------------------
 
 
@@ -135,6 +144,15 @@ def prometheus(query):
 
 def heartbeat_age():
     return prometheus("time() - max(last_over_time(cdc_sink_heartbeat_last_source_ts_seconds[1h]))")
+
+
+def silver_outcome(outcome, table):
+    """Current count of one LSN-guard outcome, read from the sink without waiting for a scrape."""
+    text = smoke.docker("exec", "cdc-sink", "wget", "-qO-", "-T", "5", "http://127.0.0.1:8080/metrics")
+    value, = [line.split()[-1] for line in text.splitlines()
+              if line.startswith("cdc_sink_silver_apply_total{")
+              and f'outcome="{outcome}"' in line and f'table="{table}"' in line]
+    return int(float(value))
 
 
 def retained_wal():
@@ -162,6 +180,15 @@ def parse_offsets(text):
 
 def offsets():
     return parse_offsets(metrics.exporter())
+
+
+def steady_lag():
+    """Highest lag of 20 s under load: the level to which an experiment has to return."""
+    samples = []
+    for _ in range(10):
+        samples.append(metrics.lag_now())
+        time.sleep(2)
+    return max(50, *samples)
 
 
 def prime():
@@ -243,26 +270,47 @@ class Load:
 # Data checks -----------------------------------------------------------------------------------
 
 
-def bronze_query(start, end):
+def query(duckdb, sql):
+    """Rows of a read-only lakehouse query, split into columns."""
+    command, setup, env = duckdb
+    output = smoke.docker(*command, env=env, data=setup + sql + ";\n").splitlines()
+    return [line.split(",") for line in output if line != "true"]  # CREATE SECRET prints "true".
+
+
+def bronze_table(topic):
+    return f"lake.retail_bronze.{topic.rpartition('.')[2]}_raw"
+
+
+def windows(start, end=None):
+    """SQL condition per topic for the Kafka offsets of [start, end), or of everything since start."""
     ranges = {}
     for (topic, partition), first in start.items():
+        until = f" AND kafka_offset<{end[topic, partition]}" if end else ""
         ranges.setdefault(topic, []).append(
-            f"(kafka_partition={partition} AND kafka_offset>={first} "
-            f"AND kafka_offset<{end[topic, partition]})")
+            f"(kafka_partition={partition} AND kafka_offset>={first}{until})")
+    return {topic: f"({' OR '.join(parts)})" for topic, parts in sorted(ranges.items())}
+
+
+def bronze_query(start, end):
     return " UNION ALL ".join(
         f"SELECT '{topic}',kafka_partition,count(*),count(DISTINCT kafka_offset) "
-        f"FROM lake.retail_bronze.{topic.rpartition('.')[2]}_raw "
-        f"WHERE {' OR '.join(parts)} GROUP BY kafka_partition"
-        for topic, parts in sorted(ranges.items()))
+        f"FROM {bronze_table(topic)} WHERE {window} GROUP BY kafka_partition"
+        for topic, window in windows(start, end).items())
+
+
+def replayed_query(start, end):
+    """Change events that the connector produced to Kafka more than once."""
+    return "SELECT sum(events) FROM (" + " UNION ALL ".join(
+        "SELECT count(DISTINCT (kafka_partition,kafka_offset))"
+        "-count(DISTINCT (record_key,source_op,source_lsn)) AS events "
+        f"FROM {bronze_table(topic)} WHERE {window}"
+        for topic, window in windows(start, end).items()) + ")"
 
 
 def bronze_gaps(start, end, rows):
     """Offsets of [start, end) missing from Bronze, all offsets, and redelivered rows."""
     stored, copies = {}, 0
-    for line in rows:
-        if line == "true":  # DuckDB CREATE SECRET status
-            continue
-        topic, partition, total, distinct = line.split(",")
+    for topic, partition, total, distinct in rows:
         stored[topic, int(partition)] = int(distinct)
         copies += int(total) - int(distinct)
     expected = {key: end[key] - first for key, first in start.items()}
@@ -274,11 +322,8 @@ def bronze_gaps(start, end, rows):
 
 def no_offset_lost(duckdb, start, end):
     """Every Kafka offset produced since start is in Bronze."""
-    command, setup, env = duckdb
-    sql = setup + bronze_query(start, end) + ";\n"
-
     def probe():
-        result = bronze_gaps(start, end, smoke.docker(*command, env=env, data=sql).splitlines())
+        result = bronze_gaps(start, end, query(duckdb, bronze_query(start, end)))
         return result if result[0] == 0 else None
 
     _, total, copies = wait_for(probe, 60, "Kafka offsets are missing from Bronze")
@@ -294,6 +339,11 @@ def monotonic(before, after):
 
 
 # Lifecycle -------------------------------------------------------------------------------------
+
+
+def start_service(name):
+    """Start a stopped service and wait until it is healthy."""
+    smoke.docker("compose", "up", "-d", "--no-build", "--no-deps", "--wait", name, timeout=180)
 
 
 def prepare():
@@ -313,13 +363,14 @@ def prepare():
 
 
 def settle(duckdb, start, deleted, summary):
-    """After the load has stopped: the backlog is gone and no change was lost or duplicated."""
+    """After the load has stopped: no backlog, no lost or duplicated change. Returns the end offsets."""
     wait_for(lambda: metrics.lag_now() < 50, 180, "the lag did not drain below 50")
     _, end = offsets()
     summary["kafka_records"], summary["redelivered_records"] = no_offset_lost(duckdb, start, end)
     summary["silver_live_rows"] = metrics.parity(duckdb, deleted)
     summary["lag_after"] = metrics.lag_now()  # Also requires an empty DLQ.
     smoke.resources(SERVICES)
+    return end
 
 
 def main(run):

@@ -116,6 +116,18 @@ Automated scripts in `scripts/experiments/` verify all 5 failure experiments fro
 - **Load:** 60 changes/s. If the source stalls for more than a second (possible on a slow disk while the ballast is written), the generator aborts and the script starts it again, at most three times; `load_restarts` in the recorded summary reports it.
 - **Always:** the DLQ stays empty, no container restarts or is OOM-killed, and total memory stays within 8,192 MiB.
 
+**How the crash and snapshot experiments measure this (M14).** Load, zero data loss, no duplicates and the points under "Always" are checked as above.
+- **Worker crash:** `connect-1` is killed. If the task ran on another worker, that worker is killed afterwards, because only the loss of the task owner proves a takeover. The time runs from the kill until the API reports the task as `RUNNING` on a surviving worker. It includes the API's own failover to another worker.
+- **Single-node faults** (acceptance criterion 6): the script then kills the ZooKeeper leader and, after its return, the broker that is the active controller. Those are the hardest cases of losing one node. Within 30 s the two remaining ZooKeeper nodes must form a quorum, and the two remaining brokers must lead every partition with two replicas in sync.
+- **During each fault:** 300 changes produced after the takeover must reach the lakehouse, and the cluster must still be available 45 s after the kill. The node then returns, the cluster must be complete again, and the lag must fall to its level from before the fault.
+- **No mandatory alert** may fire during the worker crash experiment: the cluster tolerates each of these faults.
+- **Replays:** a task that moves repeats the changes since its last committed offset. `replayed_events` counts them in Bronze. Silver must not change because of them. `skipped_duplicate_lsn` is lower than `replayed_events` when a replayed change is followed by a newer one of the same row in one micro-batch; the sink does not count such a change.
+- **Incremental snapshot:** the table is `products`, with 10,000 rows added before the request (about ten chunks of the snapshot). While the snapshot runs, 100 of these rows change ten at a time every 100 ms, 20 are deleted, and the load changes its own products.
+- **Transaction across the snapshot:** one transaction updates a row and deletes another before the request, and commits after the snapshot has read both. Its changes have a lower `source_lsn` than the reads but come later in commit order, which is the case Decision D16 was amended for. The script proves this order from Bronze.
+- **End of the snapshot:** the API has no completion event ([api.md §3.6](api.md)). The snapshot counts as complete when Bronze holds a read of every added row that nothing else changed.
+- **`source_commit_lsn` never decreases:** all rows of Silver `products` are read again and again during the snapshot, and once at the end. No row may disappear or move back between two samples. Silver states between two samples are not seen.
+- **Overlap:** at least 20 rows must have both a snapshot read and a live change in Bronze. The stream must not be blocked: at least 5 new orders per second arrive during the snapshot.
+
 ### Phase 8 rollout approved on 2026-12-12
 
 M07 activates generated OpenAPI parity and full error-catalogue equality. M08 extends parity to lifecycle operations. M09 introduces the schema compatibility endpoint and requires the complete seven-mode Avro suite through that endpoint in the contracts profile. Every implemented contract remains subject to Phase 8.

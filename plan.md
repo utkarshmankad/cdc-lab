@@ -424,15 +424,17 @@ M04 and M07 depend only on M03, so they may proceed in parallel. M10 needs both 
 - **Verification:** Each script passed three runs in a row on a fresh Colima VM and three in a row in the nightly job on GitHub runners ([run 49477108587](https://github.com/utkarshmankad/cdc-lab/actions/runs/49477108587), started manually with owner approval). All three alerts fired within 366 s of the pause and resolved within 334 s of the resume. No Kafka offset was missing from Bronze, Silver equalled the source, and the DLQ stayed empty. Runbooks A, C, D and H were corrected.
 
 ### M14 — Experiments 2 and 4: worker crash and incremental snapshot
-- **Status:** PENDING
+- **Status:** DONE (PR #23)
 - **Depends on:** M13
 - **Branch:** `feat/m14-experiments-crash-snapshot`
 - **Sub-milestones:**
-  - [ ] M14.1 — `worker-crash.sh`: `docker kill connect-1` under load; the task rebalances within 30 s; no duplicate corruption.
-  - [ ] M14.2 — Extend `worker-crash.sh` with single-node faults for ZooKeeper and Kafka (acceptance criterion 6).
-  - [ ] M14.3 — `incremental-snapshot.sh`: trigger the snapshot through the API while overlapping primary keys are updated. Assert that every overlapping key in Silver equals the latest live write (D16; `skipped` may be 0).
+  - [x] M14.1 — `worker-crash.sh`: `docker kill connect-1` under load; the task rebalances within 30 s; no duplicate corruption.
+  - [x] M14.2 — Extend `worker-crash.sh` with single-node faults for ZooKeeper and Kafka (acceptance criterion 6).
+  - [x] M14.3 — `incremental-snapshot.sh`: trigger the snapshot through the API while overlapping primary keys are updated. Assert that every overlapping key in Silver equals the latest live write (D16; `skipped` may be 0).
 - **Done when:**
-  - [ ] Both scripts pass three runs in a row locally and in the nightly workflow.
+  - [x] Both scripts pass three runs in a row locally and in the nightly workflow.
+- **PR:** [PR #23](https://github.com/utkarshmankad/cdc-lab/pull/23)
+- **Verification:** Each script passed three runs in a row on Colima and three in a row in the nightly job on GitHub runners ([run 49695295377](https://github.com/utkarshmankad/cdc-lab/actions/runs/49695295377), started manually). The task moved to another worker within 11–24 s; the loss of the ZooKeeper leader or the Kafka controller was tolerated as well. Silver equalled the source after every run, no Kafka offset was missing from Bronze, and no mandatory alert fired during the crashes. The snapshot script fails against a sink with the LSN guard from before M06. The experiments exposed Connect workers that did not fit their memory limit; their heap is now 256 MiB (owner-approved).
 
 ### M15 — Experiment 3: schema evolution across compatibility modes
 - **Status:** PENDING
