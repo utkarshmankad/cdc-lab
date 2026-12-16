@@ -9,6 +9,32 @@
   </parent>
   <artifactId>traffic-generator</artifactId>
   <dependencies>
+    <!-- Only LogSanitizer is used; its logging and metrics dependencies are not needed here. -->
+    <dependency>
+      <groupId>com.cdclab</groupId>
+      <artifactId>common-observability</artifactId>
+      <version>${project.version}</version>
+      <exclusions>
+        <exclusion>
+          <groupId>*</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <!-- schema-evolve changes table metadata through the REST catalog. It never opens a data file, so
+         it needs neither iceberg-aws nor Parquet. -->
+    <dependency>
+      <groupId>org.apache.iceberg</groupId>
+      <artifactId>iceberg-api</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.iceberg</groupId>
+      <artifactId>iceberg-core</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>com.fasterxml.jackson.core</groupId>
+      <artifactId>jackson-databind</artifactId>
+    </dependency>
     <dependency>
       <groupId>org.postgresql</groupId>
       <artifactId>postgresql</artifactId>

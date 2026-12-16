@@ -108,6 +108,7 @@ Before applying remediation, record a **Tentative RCA** based on the findings ga
   - *If `cdc-sink` routes records to `cdc.dlq` with missing-field errors:* Iceberg `UpdateSchema` was not applied before the source DDL (expand-and-contract order violated) (*High confidence*).
   - *If `cdc.dlq` receives non-Avro bytes:* Manually produced malformed message in Kafka topic (*High confidence*).
   - *Tombstones (null-value records) never appear in `cdc.dlq`:* they are skipped and counted in `cdc_sink_tombstones_skipped_total`; if they appear in the DLQ, the sink's tombstone handling has regressed (*High confidence*).
+  - *If `traffic-generator schema-evolve` ends with `HTTP 422 SCHEMA_INCOMPATIBLE`:* the active mode or an earlier version does not allow the column. The source is unchanged and nothing has to be repaired (*High confidence*).
 - **Safe Remediation:** Follow expand-and-contract (apply Iceberg `UpdateSchema` first, pre-check with the compatibility-check endpoint, then evolve the source with compatible optional/defaulted fields); for a `FAILED` task, revert or compensate the breaking DDL with a compatible change, then restart the task (`/restart?includeTasks=true`); inspect `cdc.dlq` payload metadata, fix producer/schema, and replay cleanly if required.
 
 ### Runbook F: Control-Plane API `4xx`/`5xx` & OAuth2 / Idempotency Failures
@@ -310,6 +311,7 @@ The outage experiments ([testing.md §8](testing.md)) check these runbooks again
 | `cdc-sink` stopped for 60 s | none of the mandatory alerts | – | – | D |
 | `cdc-sink` stopped a second time within 15 minutes | `CdcSinkRestarting` | at the second start | when fewer than two starts lie within 15 minutes | H |
 | One Connect worker, ZooKeeper node or broker killed | none of the mandatory alerts | – | – | B |
+| `products.category` added under load (M15) | none of the mandatory alerts | – | – | E |
 
 - **Losing one node of a tier** (M14, on Colima and GitHub runners): the task ran on another worker after 11–24 s, a new ZooKeeper leader was elected within 1.4 s, and the other brokers led every partition after 14–22 s.
 - **A 60 s sink outage raises no mandatory alert.** The lag reaches about 4,000 records at 60 changes/s, below the 10,000 of `CdcConsumerLagGrowing`, and the heartbeat age stays far below 300 s.

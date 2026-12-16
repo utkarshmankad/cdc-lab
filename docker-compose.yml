@@ -701,6 +701,9 @@ services:
     environment:
       JAVA_OPTS: "-Xms48m -Xmx80m -XX:MaxMetaspaceSize=32m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC"
       CDC_TRAFFIC_GEN_PASSWORD: "${CDC_TRAFFIC_GEN_PASSWORD:?set CDC_TRAFFIC_GEN_PASSWORD in .env}"
+      # schema-evolve only: docker compose --profile load run --rm --no-deps traffic-generator schema-evolve
+      CDC_SCHEMA_EVOLVER_PASSWORD: "${CDC_SCHEMA_EVOLVER_PASSWORD:?set CDC_SCHEMA_EVOLVER_PASSWORD in .env}"
+      CDC_OPERATOR_CLIENT_SECRET: "${CDC_OPERATOR_CLIENT_SECRET:-operator-secret}"
 
   # On demand: docker compose --profile ui up -d kafka-ui
   # Topics, messages (Avro decoded), consumer lag, schemas and connectors in the browser. Read-only:

@@ -3,6 +3,6 @@ RUN apk upgrade --no-cache
 WORKDIR /app
 COPY target/lib/ lib/
 COPY target/traffic-generator-*.jar generator.jar
+COPY entrypoint.sh ./
 USER 10003:10003
-# The harness triggers a run only after source registration and monitoring are ready.
-ENTRYPOINT ["sh", "-ec", "mkfifo /tmp/flash-sale; while read -r events < /tmp/flash-sale; do java $JAVA_OPTS -cp 'generator.jar:lib/*' com.cdclab.traffic.Generator \"$events\"; done"]
+ENTRYPOINT ["./entrypoint.sh"]

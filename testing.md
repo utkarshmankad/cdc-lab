@@ -28,7 +28,7 @@ Executed via `mvn test`. Must run offline without Docker or external containers.
 | `common-observability` | `LogSanitizerTest` (Bearer tokens, JWTs, passwords, JDBC URLs redacted), `RequestLogBufferTest` (50-entry bound, correlation ID isolation), `ErrorResponseSerializationTest` (`{errorCode, message, logs, logsDump}` contract). |
 | `cdc-sink` | `SilverLsnGuardTest` (monotonic `source_lsn` acceptance/skip, duplicate replay idempotency, incremental snapshot `op='r'` NEVER overwriting newer live `c`/`u`/`d`, a transaction open during a snapshot still applied, soft-delete `is_deleted=true` LSN retention), `BatchCoalescerTest` (same-PK ordering within micro-batch), `DlqRouterTest` (corrupt Avro payload isolation + offset advance), `TombstoneHandlingTest` (null-value records skipped and counted, never sent to `cdc.dlq`, offsets still advance), `HeartbeatStalenessGaugeTest` (`cdc_sink_heartbeat_last_source_ts_seconds` updated only after Silver commit). |
 | `control-plane-api` | `IdempotencyServiceTest` (SHA-256 request hash match/replay, payload mismatch `409`, in-flight `409`, missing key `400`, same key from two different `client_id`s treated as independent requests), `CursorCodecTest` (encode/decode/tamper rejection `400`), `ScopeAuthorizationTest` (`cdc-reader`, `cdc-operator`, `cdc-admin` RBAC rules), `SourceValidationTest` (SSRF host/port allowlist), `ConnectorConfigBuilderTest` (`topic.prefix=cdc`, `public.debezium_signal` in `table.include.list`, `signal.data.collection`, `tombstones.on.delete=false`, `publication.autocreate.mode=disabled`, DB password only as `${env:...}` placeholder), `AlertWebhookVerifierTest` (valid/missing/wrong `WebhookSecret`, `Bearer` JWT rejected on this path, `groupKey` dedup). |
-| `traffic-generator` | `RetailWorkloadModelTest` (deterministic SKU/order/price-change distribution, 5x flash-sale burst multiplier, synthetic non-PII validation). |
+| `traffic-generator` | `RetailWorkloadModelTest` (deterministic SKU/order/price-change distribution, 5x flash-sale burst multiplier, synthetic non-PII validation), `CandidateSchemaTest` (one optional column in both row images, everything else unchanged), `CompatibilityGateTest` (authorized, idempotent request; every answer but a positive verdict stops the evolution), `SchemaEvolveTest` (Silver expanded once, a column of another type refused). |
 
 ---
 
@@ -42,6 +42,9 @@ Executed via `mvn verify -Pintegration` using **Testcontainers** so CI PR builds
 2. **CDC Sink & Apache Iceberg Integration (`cdc-sink`):**
    - Containers: `kafka` + `schema-registry` + `minio` + `iceberg-rest` (with Postgres JDBC catalog).
    - Verifies: Avro event consumption -> `retail_bronze.*` append -> `retail_silver.*` Iceberg v2 merge-on-read; duplicate message replay leaves Silver unchanged; a tombstone after a delete is skipped without a DLQ record; stale `op='r'` snapshot record never overwrites newer live `u`/`d`; cross-topic arrival (`order_items` before `orders`) succeeds with zero FK error; poison pill routes to `cdc.dlq` while valid subsequent records succeed; DuckDB verification query confirms exact Silver row counts & column values.
+3. **Traffic Generator (`traffic-generator`):**
+   - Containers: `postgres:16-alpine` with the project's roles and tables, and `iceberg-rest` on an in-memory catalog. The API, the token endpoint and Schema Registry are stubs; the contract suite (§4) and the experiment (§8) cover the real ones.
+   - Verifies: the paced workload as `traffic_gen_user`; `schema-evolve` leaves the source unchanged after a `422`, alters it after a positive check, is repeatable, waits for open transactions, and works only as `schema_evolver`.
 
 ---
 
@@ -127,6 +130,23 @@ Automated scripts in `scripts/experiments/` verify all 5 failure experiments fro
 - **End of the snapshot:** the API has no completion event ([api.md §3.6](api.md)). The snapshot counts as complete when Bronze holds a read of every added row that nothing else changed.
 - **`source_commit_lsn` never decreases:** all rows of Silver `products` are read again and again during the snapshot, and once at the end. No row may disappear or move back between two samples. Silver states between two samples are not seen.
 - **Overlap:** at least 20 rows must have both a snapshot read and a live change in Bronze. The stream must not be blocked: at least 5 new orders per second arrive during the snapshot.
+
+**How the schema evolution experiment measures this (M15).** Load, zero data loss, no duplicates and the points under "Always" are checked as above.
+- **Start:** a column left by an earlier run is cleared and dropped from the source, so the source, Debezium and the stream evolve in every run. Silver keeps the column, so only the first run on a fresh stack expands it.
+- **New column:** `schema-evolve` runs under load. Within 30 s, Silver must hold the value of 20 new rows and of 20 updated older rows, and nothing for 20 older rows that were not updated. Iceberg returns `NULL` for a column that a data file does not have, so every other value comes from Parquet.
+- **The right schema was checked:** the schema Debezium registers must equal the latest one plus the optional column. The number of versions grows by one, and only if the column was not registered before.
+- **All 7 modes:** four candidates are checked in each mode, with the load running. `NONE` is set as `cdc-admin`. The original mode is restored at the end, even after a failure.
+
+| Candidate, compared with the latest version | Rejected in |
+|---|---|
+| Optional column added | no mode |
+| Required column added | `BACKWARD`, `FULL` and their `_TRANSITIVE` variants |
+| Required column `sku` removed | `FORWARD`, `FULL` and their `_TRANSITIVE` variants |
+| Default of `category` removed | `BACKWARD_TRANSITIVE`, `FULL_TRANSITIVE`: only the version without the column conflicts |
+
+- **Rejection** means `422 SCHEMA_INCOMPATIBLE`. Any other error fails the experiment. `FORWARD_TRANSITIVE` against `FORWARD` needs another version history and is covered by Phase 8.
+- **Never applied:** after the checks, the columns of the source and the registered versions must be the same as before.
+- **No downtime:** the load continues for 60 s after the checks. At least 5 orders per second must be committed by the sink from the start of the load, no mandatory alert may fire, and no container may restart.
 
 ### Phase 8 rollout approved on 2026-12-12
 
