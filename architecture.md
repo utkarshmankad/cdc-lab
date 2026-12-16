@@ -498,3 +498,5 @@ The Java workload uses one inventory connection and two concurrent order connect
 - **Memory:** the first version failed. All three ZooKeeper nodes were killed at 192 MiB within two minutes, because TLS needs Netty and G1 alone used 44 MiB for this small heap. A broker was killed at 512 MiB during the Phase 15 load; with the old settings and no limit, a broker held 521 MiB that could not be reclaimed. With the settings of §7, the same load peaked at 161 of 192 and 475 of 512 MiB, of which 155 and 435 MiB could not be reclaimed.
 - **Cost of encryption on Colima:** the Phase 15 load passes every threshold on the TLS stack (baseline freshness p95 2.8 s, API p95 15 ms, lag below 50 after 1.6 s of cooldown).
 - **Limits:** MinIO cannot refuse TLS 1.2. The API, the test issuer, the metrics endpoints and the web interfaces stay HTTP.
+
+**PR:** [PR #26](https://github.com/utkarshmankad/cdc-lab/pull/26).

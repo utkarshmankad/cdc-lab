@@ -747,7 +747,7 @@ Encrypt and authenticate the links between the infrastructure services with an o
 | `scripts/ci/smoke-tls.sh`, `scripts/ci/lib/tls_probe.sh` | New. The TLS smoke test. |
 | `scripts/ci/lib/smoke.py`, `scripts/ci/stack-health.sh`, `scripts/ci/lib/connect_group_probe.py` | Probe the stack encrypted if it is the TLS stack. |
 | `scripts/ci/compose-budget.sh`, `scripts/ci/lib/compose_budget.py` | Check the merged overlay as well. |
-| `.github/workflows/ci.yml`, `scripts/ci/lib/workflow_guard.py`, `scripts/ci/tests/repo_guards.bats` | Add the job `nightly-tls-smoke`, and allow it on nightly and manual runs only. |
+| `.github/workflows/ci.yml`, `scripts/ci/lib/workflow_guard.py`, `scripts/ci/tests/repo_guards.bats` | Add the job `nightly-tls-smoke`, and allow it on nightly and manual runs only. Run `./mvnw` in every job, and reject any other Maven (see the RCA below). |
 | `scripts/ci/tests/tls_config.bats`, `scripts/ci/tests/observability_config.bats` | Reject an overlay that opens a link again, accepts older TLS or mounts another service's key; check that both MinIO scrape files agree. |
 | `security.md`, `specs.md`, `testing.md`, `debugging.md`, `architecture.md`, `api.md`, `README.md`, `.github/ci-cd-rules.md`, `plan.md`, `CHANGELOG.md` | Describe the TLS stack, its accounts, tests, runbook, usage and design decisions, the milestone status and this inventory. |
 
@@ -762,7 +762,11 @@ Encrypt and authenticate the links between the infrastructure services with an o
 - The default stack passed the Phase 14 smoke test: all eight tables after 3.8 s.
 - The first hosted run failed in Phase 4: the Docker Compose version of the runner ignores `!reset` inside a shared block, so ZooKeeper's unencrypted port would have stayed open there. `tls_config.bats` caught it. The overlay now sets the port to 0.
 
-**Tentative RCA — Maven cache** (High confidence). A hosted run of this milestone failed in Phase 5 with HTTP 429 although the complete cache of PR #25 had been restored. The wrapper's Maven 3.10.3 fills the cache and records each artifact under a hashed repository key. The jobs ran the Maven 3.9 of the runner, which does not accept that key and downloaded everything again. PR #25 had been checked with the wrapper only. Maven 3.9.16 reproduces the rejection locally. Every job in `ci.yml` now runs `./mvnw`, and `workflow_guard.py` rejects any other Maven.
+**Tentative RCA — Maven cache** (High confidence). A hosted run of this milestone failed in Phase 5 with HTTP 429 although the complete cache of PR #25 had been restored. The wrapper's Maven 3.10.3 fills the cache and records each artifact under a hashed repository key. The jobs ran the Maven 3.9 of the runner, which does not accept that key and downloaded everything again. PR #25 had been checked with the wrapper only. Maven 3.9.16 reproduces the rejection locally. Every job in `ci.yml` now runs `./mvnw`, and `workflow_guard.py` rejects any other Maven. In the log of Phase 5, rejected cache entries fell from 1,470 (first run after PR #25) to 0.
 - Maven: 242 unit tests, 19 integration tests, Spotless, Checkstyle, SpotBugs with FindSecBugs and the coverage gate pass.
 - Four deliberate mistakes in the overlay each failed `tls_config.bats`.
-- All 172 Bats tests pass (the Prometheus rule test ran in the pinned image, because `promtool` is not installed on the host), as do shellcheck, actionlint, gitleaks on the changes, the PII, forbidden-file and workflow guards and the Compose budget of both stacks (7,936 and 8,128 MiB).
+- All 173 Bats tests pass (the Prometheus rule test ran in the pinned image, because `promtool` is not installed on the host), as do shellcheck, actionlint, gitleaks on the changes, the PII, forbidden-file and workflow guards and the Compose budget of both stacks (7,936 and 8,128 MiB).
+
+**Verification on GitHub runners** ([run 49868887902](https://github.com/utkarshmankad/cdc-lab/actions/runs/49868887902)): `nightly-tls-smoke` passed all 87 checks, with all eight tables 7.9 s after the insert and 4,382 MiB in use.
+
+**PR:** [PR #26](https://github.com/utkarshmankad/cdc-lab/pull/26).
