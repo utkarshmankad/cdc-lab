@@ -13,9 +13,12 @@
 #   ZooKeeper quorum, brokers to ZooKeeper     TLS 1.3, both sides with a cluster certificate
 #   broker to broker, operator (9093)          TLS 1.3, both sides with a cluster certificate
 #   Kafka clients (9092)                       TLS 1.3, SASL/SCRAM-SHA-512, ACLs
-#   Schema Registry, Connect REST              TLS 1.3, both sides with a certificate
+#   Connect REST                               TLS 1.3, both sides with a control or cluster certificate
+#   Schema Registry                            TLS 1.3, both sides with a certificate
 #   PostgreSQL (both)                          TLS 1.3, sslmode=verify-full, SCRAM password
-#   MinIO, Iceberg REST                        TLS 1.3, server certificate
+#   MinIO                                      TLS 1.3, server certificate, S3 account
+#   Iceberg REST                               TLS 1.3, server certificate; changes need the
+#                                              certificate of a service that may write
 #
 # MinIO cannot be told to refuse TLS 1.2; every client of the lab offers 1.3 only.
 # The API, the test issuer, the metrics endpoints and the web interfaces stay HTTP.
@@ -38,8 +41,8 @@ x-zookeeper-tls: &zookeeper-tls
   KAFKA_HEAP_OPTS: "-Xms64m -Xmx96m"
   KAFKA_JVM_PERFORMANCE_OPTS: "-XX:MaxMetaspaceSize=32m -XX:MaxDirectMemorySize=24m -XX:+ExitOnOutOfMemoryError -XX:+UseSerialGC"
   MALLOC_ARENA_MAX: "2"
-  # Only the encrypted client port exists.
-  ZOOKEEPER_CLIENT_PORT: !reset null
+  # 0 turns the unencrypted client port off.
+  ZOOKEEPER_CLIENT_PORT: "0"
   ZOOKEEPER_SECURE_CLIENT_PORT: "2281"
   ZOOKEEPER_SERVER_CNXN_FACTORY: "org.apache.zookeeper.server.NettyServerCnxnFactory"
   ZOOKEEPER_AUTH_PROVIDER_X509: "org.apache.zookeeper.server.auth.X509AuthenticationProvider"
@@ -123,7 +126,7 @@ x-connect-tls: &connect-tls
   CONNECT_LISTENERS_HTTPS_SSL_KEYSTORE_TYPE: "PKCS12"
   CONNECT_LISTENERS_HTTPS_SSL_KEYSTORE_PASSWORD: "changeit"
   CONNECT_LISTENERS_HTTPS_SSL_KEY_PASSWORD: "changeit"
-  CONNECT_LISTENERS_HTTPS_SSL_TRUSTSTORE_LOCATION: "/pki/truststore.p12"
+  CONNECT_LISTENERS_HTTPS_SSL_TRUSTSTORE_LOCATION: "/pki/control-truststore.p12"
   CONNECT_LISTENERS_HTTPS_SSL_TRUSTSTORE_TYPE: "PKCS12"
   CONNECT_LISTENERS_HTTPS_SSL_TRUSTSTORE_PASSWORD: "changeit"
   # The converter's client takes the certificate only from its own settings.
@@ -321,6 +324,9 @@ services:
 
   kafka-exporter:
     depends_on: *kafka-access-done
+    environment:
+      # Not as an argument, which every process list would show.
+      SASL_USER_PASSWORD: "${CDC_KAFKA_EXPORTER_PASSWORD:?set CDC_KAFKA_EXPORTER_PASSWORD in .env (cp .env.example .env)}"
     command:
       - --kafka.server=kafka-1:9092
       - --kafka.server=kafka-2:9092
@@ -332,7 +338,6 @@ services:
       - --sasl.enabled
       - --sasl.mechanism=scram-sha512
       - --sasl.username=kafka-exporter
-      - --sasl.password=${CDC_KAFKA_EXPORTER_PASSWORD:?set CDC_KAFKA_EXPORTER_PASSWORD in .env (cp .env.example .env)}
     volumes: ["./.pki/ca:/pki:ro"]
 
   prometheus:

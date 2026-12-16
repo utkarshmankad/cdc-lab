@@ -56,25 +56,27 @@ for n in (1, 2, 3):
     zookeeper = services[f"zookeeper-{n}"]["environment"]
     assert zookeeper["ZOOKEEPER_SSL_ENABLED_PROTOCOLS"] == zookeeper["ZOOKEEPER_SSL_QUORUM_ENABLED_PROTOCOLS"] == "TLSv1.3"
     assert zookeeper["ZOOKEEPER_SSL_CLIENT_AUTH"] == "need" and zookeeper["ZOOKEEPER_SSL_QUORUM"] == "true"
-    assert "ZOOKEEPER_CLIENT_PORT" not in zookeeper
+    assert zookeeper["ZOOKEEPER_CLIENT_PORT"] == "0"
     assert services[f"kafka-{n}"]["environment"]["KAFKA_SSL_ENABLED_PROTOCOLS"] == "TLSv1.3"
     connect = services[f"connect-{n}"]["environment"]
     assert connect["CONNECT_LISTENERS_HTTPS_SSL_ENABLED_PROTOCOLS"] == "TLSv1.3"
     assert connect["CONNECT_LISTENERS_HTTPS_SSL_CLIENT_AUTH"] == "required"
+    assert connect["CONNECT_LISTENERS_HTTPS_SSL_TRUSTSTORE_LOCATION"] == "/pki/control-truststore.p12"
 registry = services["schema-registry"]["environment"]
 assert registry["SCHEMA_REGISTRY_SSL_ENABLED_PROTOCOLS"] == "TLSv1.3"
 assert registry["SCHEMA_REGISTRY_SSL_CLIENT_AUTHENTICATION"] == "REQUIRED"
 '
   grep -q 'ssl_min_protocol_version=TLSv1.3' "$REPO_ROOT/infra/tls/postgres-entrypoint.sh"
   grep -q 'setIncludeProtocols("TLSv1.3")' "$REPO_ROOT/infra/iceberg-rest/src/com/cdclab/catalog/TlsCatalogServer.java"
-  ! grep -Ev '^(#|local |hostssl )' "$REPO_ROOT/infra/tls/pg_hba.conf"
+  [ "$(grep -cEv '^(#|local |hostssl )' "$REPO_ROOT/infra/tls/pg_hba.conf")" -eq 0 ]
 }
 
-@test "a service sees no private key but its own" {
+@test "a service sees no private key but its own, and no password is an argument" {
   check '
 for name, service in services.items():
     mounts = [v["source"].split("/.pki/")[1].split("/")[0] for v in service.get("volumes", []) if "/.pki/" in v.get("source", "")]
     assert set(mounts) <= {name, "ca"} or (name, mounts) == ("kafka-access", ["lab-admin"]), (name, mounts)
+    assert "local-dev-only" not in json.dumps([service.get("command"), service.get("entrypoint")]), name
 '
 }
 

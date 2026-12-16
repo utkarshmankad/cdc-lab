@@ -732,10 +732,10 @@ Encrypt and authenticate the links between the infrastructure services with an o
 | File | Change and reason |
 |---|---|
 | `docker-compose.tls.yml` | New. The overlay: TLS 1.3 on ZooKeeper, Kafka, Schema Registry, Connect, PostgreSQL, MinIO and the Iceberg catalog; SCRAM accounts and ACLs on Kafka; the one-shot `kafka-access`; memory settings that fit the old limits. |
-| `scripts/dev/gen-local-pki.sh`, `.gitignore` | New script that creates two CAs and the certificates in `.pki/`, which Git ignores. |
+| `scripts/dev/gen-local-pki.sh`, `.gitignore` | New script that creates three CAs and the certificates in `.pki/`, which Git ignores. |
 | `infra/tls/kafka-access.sh` | New. Create the SCRAM accounts and least-privilege ACLs. |
 | `infra/tls/postgres-entrypoint.sh`, `infra/tls/pg_hba.conf` | New. Start PostgreSQL with TLS 1.3 and accept only encrypted network connections. |
-| `infra/iceberg-rest/src/com/cdclab/catalog/TlsCatalogServer.java`, `infra/iceberg-rest/Dockerfile` | New launcher that serves the catalog over TLS, which the upstream server cannot. The image compiles it; the default stack still runs the upstream class. |
+| `infra/iceberg-rest/src/com/cdclab/catalog/TlsCatalogServer.java`, `infra/iceberg-rest/Dockerfile` | New launcher that serves the catalog over TLS, which the upstream server cannot, and accepts changes only from the services that write. The image compiles it; the default stack still runs the upstream class. |
 | `infra/kafka/broker-ready.sh`, `infra/zookeeper/zk-ready.sh` | Let the health checks speak TLS. |
 | `infra/prometheus/prometheus.yml`, `infra/prometheus/scrape/minio.yml`, `infra/prometheus/scrape/minio-tls.yml`, `docker-compose.yml` | Move the MinIO scrape jobs into a file of their own, so that the overlay can replace them. |
 | `.env.example` | Add the passwords of the six Kafka accounts. |
@@ -756,10 +756,11 @@ Encrypt and authenticate the links between the infrastructure services with an o
 **Tentative RCA — connector** (High confidence). The first source connector failed with `certificate_required`. The client of the Avro converter ignores the key store of the JVM, so it now gets its own setting on the Connect workers.
 
 **Verification on Colima:**
-- `smoke-tls.sh` passed on a new stack in about 2 minutes: all eight tables 3.8 s after the insert, and all 83 checks. The brokers logged a denial for the three forbidden accesses of the test and for nothing else, so no service lacks an ACL.
-- The Phase 15 load passed all its thresholds on the TLS stack with the final settings: baseline freshness p95 2.8 s, API p95 15 ms, all 36,853 live rows identical, no restart or OOM kill, 4,835 MiB at most. An earlier run on the same settings is not counted, because the laptop went to sleep during it.
+- `smoke-tls.sh` passed on a new stack in about 2 minutes: all eight tables 4.0 s after the insert, and all 87 checks. The brokers logged denials for the forbidden accesses of the test and for nothing else, so no service lacks an ACL.
+- The Phase 15 load passed all its thresholds on the TLS stack with the final settings: baseline freshness p95 2.8 s, API p95 15 ms, all 36,853 live rows identical, no restart or OOM kill, 4,835 MiB at most. The certificate rules of Connect and the catalog were tightened after this run; the smoke test, `schema-evolve` and Kafka UI were repeated. An earlier run on the same settings is not counted, because the laptop went to sleep during it.
 - `schema-evolve` and Kafka UI (clusters, schemas, connectors and consumer groups) worked on the TLS stack. The five failure experiments were not run on it.
 - The default stack passed the Phase 14 smoke test: all eight tables after 3.8 s.
+- The first hosted run failed in Phase 4: the Docker Compose version of the runner ignores `!reset` inside a shared block, so ZooKeeper's unencrypted port would have stayed open there. `tls_config.bats` caught it. The overlay now sets the port to 0.
 - Maven: 242 unit tests, 19 integration tests, Spotless, Checkstyle, SpotBugs with FindSecBugs and the coverage gate pass.
 - Four deliberate mistakes in the overlay each failed `tls_config.bats`.
 - All 172 Bats tests pass (the Prometheus rule test ran in the pinned image, because `promtool` is not installed on the host), as do shellcheck, actionlint, gitleaks on the changes, the PII, forbidden-file and workflow guards and the Compose budget of both stacks (7,936 and 8,128 MiB).

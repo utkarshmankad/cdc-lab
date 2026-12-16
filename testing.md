@@ -81,7 +81,7 @@ Executed against the Docker Compose stack (full 22-container HA topology both lo
 1. Create new certificates and run the complete Phase 14 smoke test on the TLS stack.
 2. Every encrypted endpoint must offer TLS 1.3 with a certificate that verifies, including the host name, and must refuse TLS 1.2. MinIO cannot refuse TLS 1.2, which the test records.
 3. ZooKeeper, Kafka, Schema Registry, Connect, the Iceberg catalog, MinIO and PostgreSQL must refuse unencrypted access.
-4. ZooKeeper and the brokers' internal listener must refuse a client without certificate and one with a certificate of the service CA. Schema Registry and Connect must refuse a client without certificate.
+4. ZooKeeper and the brokers' internal listener must refuse a client without certificate and one with the certificate of an application. Schema Registry and Connect must refuse a client without certificate, and Connect also that of `cdc-sink`. The Iceberg catalog must accept changes from a writer's certificate only.
 5. Kafka must refuse a wrong password, a write of `cdc-sink` to a change topic, and a read of `control-plane-api` from one.
 6. Every session of a service on both PostgreSQL servers must use TLS 1.3.
 

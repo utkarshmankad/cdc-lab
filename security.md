@@ -18,13 +18,15 @@
 | ZooKeeper quorum; brokers → ZooKeeper (2281) | TLS 1.3 | Cluster certificates only |
 | Broker ↔ broker, operator scripts (9093) | TLS 1.3 | Cluster certificates only |
 | Kafka clients (9092) | TLS 1.3 | SASL/SCRAM-SHA-512 accounts, limited by ACLs (§4) |
-| Schema Registry, Kafka Connect REST | TLS 1.3 | Any lab certificate |
+| Kafka Connect REST | TLS 1.3 | Control certificates (Connect workers, Control-Plane API, Kafka UI) and cluster certificates |
+| Schema Registry | TLS 1.3 | Any lab certificate that is valid for clients |
 | Both PostgreSQL servers | TLS 1.3, clients use `sslmode=verify-full` | SCRAM-SHA-256 password; connections without TLS match no `pg_hba.conf` rule |
 | MinIO | TLS 1.3 with every lab client | S3 account. MinIO has no setting that refuses TLS 1.2 |
-| Iceberg REST catalog | TLS 1.3 | Anyone on `cdc-net`, as on the default stack |
+| Iceberg REST catalog | TLS 1.3 | Reads: anyone on `cdc-net`, because the DuckDB checks cannot present a certificate. Changes: the certificates of `cdc-sink` and `traffic-generator` only |
 
 - **Certificates:** `scripts/dev/gen-local-pki.sh` creates them on the machine that uses them, in `.pki/`, which Git ignores. They are valid for 90 days. The CA keys are deleted after the last certificate is signed. Each service mounts only its own private key.
-- **Two CAs:** the cluster CA signs the certificates of ZooKeeper, the brokers and the operator (`lab-admin`), and ZooKeeper and the brokers' internal listener trust no other. A stolen certificate of an application therefore does not open ZooKeeper, which stores the SCRAM credentials.
+- **Three CAs:** the cluster CA signs the certificates of ZooKeeper, the brokers and the operator (`lab-admin`), and ZooKeeper and the brokers' internal listener trust no other. A stolen certificate of an application therefore does not open ZooKeeper, which stores the SCRAM credentials. The control CA does the same for Connect REST, which can run any connector. The databases, MinIO and the Iceberg catalog have certificates that are valid for servers only.
+- **Accepted limits:** Schema Registry has no authorization in this edition, so every client with a certificate can also write schemas. Connect REST does not tell its callers apart either; Kafka UI is read-only by its own configuration.
 - **Private keys in `.pki/`** are readable by every user inside the container that mounts them, because the images run as different users. The directory is closed to other users of the host. This is acceptable for throw-away local keys only.
 - **Not shown locally:** the external IdP and the secrets manager (items 3 and 4), network segmentation, and TLS for the Control-Plane API, the test issuer, the metrics endpoints and the web interfaces. Passwords still come from `.env`.
 

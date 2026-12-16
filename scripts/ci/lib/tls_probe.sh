@@ -3,7 +3,7 @@
 # short-lived container of the brokers' image.
 #
 # Each refusal is checked next to a connection that works, so a service that is down cannot pass.
-# /pki/admin: the lab-admin certificate (cluster CA). /pki/service: a certificate of the service CA.
+# /pki/admin: the lab-admin certificate (cluster CA). /pki/service: that of cdc-sink (service CA).
 # Prints PASS or FAIL per check; exit 1 if one failed. Never prints a password.
 #
 # The checks are functions that holds and refused call by name.
@@ -96,11 +96,22 @@ refused "zookeeper-1 refuses a service certificate" zookeeper_answers zookeeper-
 holds "kafka-1:9093 answers a cluster certificate" broker_answers kafka-1:9093 "${admin[@]}"
 refused "kafka-1:9093 refuses a client without certificate" broker_answers kafka-1:9093
 refused "kafka-1:9093 refuses a service certificate" broker_answers kafka-1:9093 "${service[@]}"
-for url in https://schema-registry:8081/subjects https://connect-1:8083/connectors; do
-  holds "$url answers a service certificate" get --cert /pki/service/tls.crt --key /pki/service/tls.key "$url"
-  refused "$url refuses a client without certificate" get "$url"
-done
-curl -sS --max-time 10 --cacert "$ca" --cert /pki/admin/tls.crt --key /pki/admin/tls.key \
+sink=(--cert /pki/service/tls.crt --key /pki/service/tls.key)
+operator=(--cert /pki/admin/tls.crt --key /pki/admin/tls.key)
+holds "schema-registry:8081 answers a service certificate" get "${sink[@]}" https://schema-registry:8081/subjects
+refused "schema-registry:8081 refuses a client without certificate" get https://schema-registry:8081/subjects
+holds "connect-1:8083 answers a cluster certificate" get "${operator[@]}" https://connect-1:8083/connectors
+refused "connect-1:8083 refuses a client without certificate" get https://connect-1:8083/connectors
+refused "connect-1:8083 refuses a service certificate" get "${sink[@]}" https://connect-1:8083/connectors
+# The namespace exists, so nothing changes: 409 means that the request reached the catalog.
+change() { # WANTED-STATUS [CURL-OPTION...]
+  [[ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 --cacert "$ca" "${@:2}" -X POST \
+    -H 'Content-Type: application/json' -d '{"namespace":["retail_bronze"]}' https://iceberg-rest:8181/v1/namespaces)" == "$1" ]]
+}
+holds "iceberg-rest:8181 lets a writer change the catalog" change 409 "${sink[@]}"
+holds "iceberg-rest:8181 refuses a change without certificate" change 403
+holds "iceberg-rest:8181 refuses a change by another service" change 403 "${operator[@]}"
+curl -sS --max-time 10 --cacert "$ca" "${operator[@]}" \
   https://connect-1:8083/connectors/retail-pg-source/config >"$work/connector" 2>/dev/null
 holds "the connector verifies the source database" grep -q '"database.sslmode":"verify-full"' "$work/connector"
 
