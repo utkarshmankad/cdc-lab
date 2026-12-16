@@ -1,6 +1,7 @@
 """Experiment 3: a compatible column streams without downtime, an incompatible one never starts."""
 from copy import deepcopy
 import json
+import os
 import time
 from urllib.error import HTTPError
 from uuid import uuid4
@@ -136,9 +137,15 @@ def undo():
 
 
 def evolve(mode):
-    """Run the CLI in a container of its own: the load generator fills its memory limit."""
-    output = smoke.docker(*lab.COMPOSE, "run", "--rm", "--no-deps", "-T", "traffic-generator",
-                          "schema-evolve", timeout=120).splitlines()
+    """Run the CLI in a container of its own: the load generator fills its memory limit.
+
+    Only this container gets the credentials. They are passed by name, so no argument shows them."""
+    env = dict(os.environ, CDC_OPERATOR_CLIENT_SECRET="operator-secret",  # As in smoke.bearer.
+               CDC_SCHEMA_EVOLVER_PASSWORD=smoke.docker("exec", "postgres-source", "printenv",
+                                                        "CDC_SCHEMA_EVOLVER_PASSWORD"))
+    output = smoke.docker(*lab.COMPOSE, "run", "--rm", "--no-deps", "-T",
+                          "-e", "CDC_SCHEMA_EVOLVER_PASSWORD", "-e", "CDC_OPERATOR_CLIENT_SECRET",
+                          "traffic-generator", "schema-evolve", env=env, timeout=120).splitlines()
     if (len(output) != 3 or output[0] not in ("LAKEHOUSE added", "LAKEHOUSE present")
             or output[1:] != ["COMPATIBLE " + mode, "SOURCE added"]):
         raise RuntimeError(f"unexpected result of schema-evolve: {output}")

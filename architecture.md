@@ -466,10 +466,10 @@ The Java workload uses one inventory connection and two concurrent order connect
 
 `traffic-generator schema-evolve` adds `products.category` in the order of §6.2, and `scripts/experiments/schema-evolution.sh` runs it under load. No service, port, memory limit or JVM setting changes.
 
-- **A container of its own:** the CLI runs with `docker compose --profile load run --rm --no-deps traffic-generator schema-evolve`. The load generator and a second JVM would not fit one 128 MiB container. The CLI peaks at about 90 MiB. While it runs, the limits of all running containers add up to 7,424 MiB.
+- **A container of its own:** the CLI runs with `docker compose run` from the `traffic-generator` image ([README §5](README.md)). The load generator and a second JVM would not fit one 128 MiB container. The CLI peaks at about 90 MiB. While it runs, the limits of all running containers add up to 7,424 MiB.
 - **No object-store access:** the CLI links `iceberg-core` only. The REST catalog server writes the table metadata with its own account.
 - **Repeatable steps:** each step is skipped if it is already done, and a column of another type ends the run. A rejected check leaves an unused optional column in Silver, which is harmless.
 - **Schema text from the registry:** the API returns only metadata of a subject, so the CLI reads the registered schema from Schema Registry. The API contract is unchanged.
 - **Fixed evolution:** the CLI takes no column name. The specifications name one evolution, and a general DDL tool would need input validation and wider review.
 - **Repeated experiment runs:** the script first clears and drops the column of an earlier run in the source, so that each run evolves the stream again. The values become `NULL` before the drop, because dropping a column emits no change events. The column stays in Silver, which is only ever expanded.
-- **Credentials:** the `load` service now also receives the `schema_evolver` password and the `cdc-operator` client secret ([security.md §4](security.md)).
+- **Credentials:** only the one-off container receives the `schema_evolver` password and the `cdc-operator` client secret, by `docker compose run -e`. The long-running load keeps its DML-only account ([security.md §4](security.md)). A separate Compose service would have used 128 MiB of the memory budget.

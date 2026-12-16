@@ -355,6 +355,22 @@ cli("LAKEHOUSE added")
 rejects(evolution.evolve, "FULL")'
 }
 
+@test "the credentials of schema-evolve reach only its own container" {
+  probe '
+import schema_evolution as evolution
+calls = []
+def docker(*args, env=None, **kwargs):
+    calls.append((args, env))
+    return "owner-pw" if "printenv" in args else "LAKEHOUSE added\nCOMPATIBLE FULL\nSOURCE added"
+lab.smoke.docker = docker
+evolution.evolve("FULL")
+args, env = calls[-1]
+assert env["CDC_SCHEMA_EVOLVER_PASSWORD"] == "owner-pw" and "owner-pw" not in " ".join(args)'
+  run sed -n '/^  traffic-generator:/,/^  # On demand/p' "$REPO_ROOT/docker-compose.yml"
+  [[ "$output" == *CDC_TRAFFIC_GEN_PASSWORD* ]]
+  [[ "$output" != *SCHEMA_EVOLVER* ]]
+}
+
 @test "the generator image starts the load or the schema evolution, and nothing else" {
   mkdir -p "$BATS_TEST_TMPDIR/bin"
   printf '#!/bin/sh\necho "java $*"\n' >"$BATS_TEST_TMPDIR/bin/java"

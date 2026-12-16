@@ -689,16 +689,16 @@ Automate failure experiment 3: add a column to the source, the stream and the la
 | `modules/traffic-generator/src/test/java/com/cdclab/traffic/CandidateSchemaTest.java`, `CompatibilityGateTest.java`, `SchemaEvolveTest.java`, `StubServices.java` | New. Unit tests and the local HTTP stub they share. |
 | `modules/traffic-generator/src/test/java/com/cdclab/traffic/SchemaEvolveIT.java` | New. Run the command against PostgreSQL with the project's roles and the real REST catalog server: a 422 leaves the source unchanged, open transactions are waited for, other roles and column types fail. |
 | `modules/traffic-generator/src/test/java/com/cdclab/traffic/SourceDatabase.java`, `WorkloadIT.java` | Move the PostgreSQL test container into a shared class. |
-| `docker-compose.yml`, `.env.example` | Give the on-demand `traffic-generator` the `schema_evolver` password and the client secret of `cdc-operator`. |
+| `docker-compose.yml` | Say why the load service does not have the credentials of `schema-evolve`. |
 | `scripts/experiments/schema-evolution.sh`, `scripts/experiments/lib/schema_evolution.py` | New. The experiment. |
 | `scripts/experiments/lib/experiment.py` | Let a request choose its client, because only `cdc-admin` may set `NONE`. |
-| `scripts/ci/tests/experiments.bats` | Test the candidate schemas, the expected verdicts, the error handling and the entrypoint. |
+| `scripts/ci/tests/experiments.bats` | Test the candidate schemas, the expected verdicts, the error handling and the entrypoint, and that only the one-off container gets the credentials. |
 | `testing.md`, `security.md`, `debugging.md`, `README.md`, `architecture.md`, `plan.md`, `CHANGELOG.md` | Describe the measurements, the accounts, the runbook entry, the usage, the design, the milestone status and this inventory. |
 
-**Verification on Colima, with the final code:**
-- `schema-evolution.sh` passed three times in a row on a fresh stack. The new column was visible in Silver 3.0–3.9 s after the first write, and `schema-evolve` took 1.0–1.1 s. In every run the API accepted 18 and rejected 10 schemas as expected, no Kafka offset was missing from Bronze, Silver equalled the source and no mandatory alert fired.
+**Verification on Colima:**
+- `schema-evolution.sh` passed three times in a row on a fresh stack, and three times in a row again after its credentials had been limited to the one-off container. The new column was visible in Silver 3.0–3.9 s after the first write, and `schema-evolve` took 1.0–1.2 s. In every run the API accepted 18 and rejected 10 schemas as expected, no Kafka offset was missing from Bronze, Silver equalled the source and no mandatory alert fired.
 - The sink compacted `products` while files with and without the column were mixed (44 data and 40 delete files became 4 and 0). The values were unchanged afterwards.
 - `schema-evolve` peaked at 90 of 128 MiB, with 21 of 32 MiB of metaspace.
 - Phase 14 and Phase 15 passed: API p95 14 ms, all 36,853 live rows identical, 4,463 MiB of memory at most.
 - Maven: 235 unit tests, 19 integration tests (11 of them also as the contract suite), Spotless, Checkstyle, SpotBugs with FindSecBugs, OpenAPI parity and the coverage gate pass.
-- All 164 Bats tests pass (the Prometheus rule test ran in the pinned image, because `promtool` is not installed on the host), as do shellcheck, actionlint, gitleaks on the changes, the PII, forbidden-file and workflow guards and the Compose budget.
+- All 165 Bats tests pass (the Prometheus rule test ran in the pinned image, because `promtool` is not installed on the host), as do shellcheck, actionlint, gitleaks on the changes, the PII, forbidden-file and workflow guards and the Compose budget.
