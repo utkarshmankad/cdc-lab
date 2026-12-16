@@ -117,7 +117,7 @@ guard_copy() { # sed expression applied to a copy of ci.yml
 }
 
 @test "workflow-guard rejects skip flags outside Phase 5" {
-  run guard_copy 's#run: mvn -B -ntp test#run: mvn -B -ntp -Djacoco.skip=true test#'
+  run guard_copy 's#run: ./mvnw -B -ntp test#run: ./mvnw -B -ntp -Djacoco.skip=true test#'
   [ "$status" -eq 1 ]
   [[ "$output" == *"skip flag"* ]]
 }
