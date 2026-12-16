@@ -658,16 +658,19 @@ Automate failure experiments 2 and 4 against the live stack, including the loss 
 
 **Check of the experiment itself.** Against a sink whose guard compared `source_lsn` alone, `incremental-snapshot.sh` failed with "missing Silver soft deletes". That sink existed only in a temporary copy.
 
-**Verification on Colima**, three runs in a row of each experiment on a fresh stack:
+**Verification with the final settings**, three runs in a row of each experiment in both environments:
 
-| Check | Worker crash | Incremental snapshot |
-|---|---|---|
-| Fault | one worker (two in round 2), the ZooKeeper leader, the Kafka controller | 12,006–32,221 snapshot reads beside live changes |
-| Effect | task takeover 19.6–23.4 s, ZooKeeper election 1.1–1.2 s, broker failover 15.1–19.6 s | 205–239 rows both read and changed, 274–911 live orders meanwhile |
-| Replays and skips | 158–582 replayed events, no effect on Silver | 0 reads skipped behind a live row |
-| Kafka offsets, none missing in Bronze | 12,462–16,235 | 24,561–49,002 |
-| Silver against the source | identical | identical |
+| Check | Colima, worker crash | Colima, snapshot | GitHub, worker crash | GitHub, snapshot |
+|---|---|---|---|---|
+| Effect | task takeover 20.4–23.4 s, ZooKeeper 1.1–1.2 s, broker 15.0–16.0 s | 10,118–30,338 reads, 207–241 rows both read and changed | task takeover 11.1–14.2 s, ZooKeeper 1.2–1.3 s, broker 18.6–21.2 s | 15,666–35,876 reads, 234–239 rows both read and changed |
+| Replays and skips | 484–617 replayed events, no effect on Silver | 0 reads skipped behind a live row | 49–244 replayed events, no effect on Silver | 0 reads skipped behind a live row |
+| Kafka offsets, none missing in Bronze | 12,903–16,103 | 22,673–45,546 | 13,269–15,795 | 31,324–59,451 |
+| Silver against the source | identical | identical | identical | identical |
 
-<!-- hosted -->
+On Colima the order was three snapshots, a connector outage, another snapshot, three worker crashes and a sink outage, all on one stack. The task owner peaked at 489 of 512 MiB. A `worker-crash.sh` that was terminated after its first kill started the worker again and recorded the run as `FAILED`.
+
+The hosted results are from [run 49695295377](https://github.com/utkarshmankad/cdc-lab/actions/runs/49695295377), in which all applicable phases, the CI gate and three rounds of the M13 experiments passed as well. All 158 Bats tests, shellcheck, actionlint, gitleaks on the changes, the PII, forbidden-file and workflow guards and the Compose budget passed. The milestone changes no Java code.
+
+One run of the pull request failed in Phase 6 because Maven Central answered 409 to dependency downloads. No test failed, and the hosted run of the same commit passed that phase.
 
 **PR:** [PR #23](https://github.com/utkarshmankad/cdc-lab/pull/23).

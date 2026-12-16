@@ -201,7 +201,7 @@ The Prometheus JMX exporter runs as an in-process `-javaagent` (no extra contain
 |---|---:|---|
 | `zookeeper-1..3` (each) | 192 MiB | `-Xms96m -Xmx128m -XX:MaxMetaspaceSize=32m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC` |
 | `kafka-1..3` (each) | 512 MiB | `-Xms256m -Xmx320m -XX:MaxMetaspaceSize=64m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC` |
-| `connect-1..3` (each) | 512 MiB | `-Xms256m -Xmx256m -XX:MaxMetaspaceSize=96m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC`, and `MALLOC_ARENA_MAX=2` in the environment (Debezium + Avro converter classes need the larger metaspace; the task owner needs about 220 MiB beside the heap) |
+| `connect-1..3` (each) | 512 MiB | `-Xms256m -Xmx256m -XX:MaxMetaspaceSize=96m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC`, and `MALLOC_ARENA_MAX=2` in the environment (Debezium + Avro converter classes need the larger metaspace; the task owner needs about 230 MiB beside the heap) |
 | `schema-registry` | 320 MiB | `-Xms128m -Xmx192m -XX:MaxMetaspaceSize=64m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC` |
 | `cdc-sink` | 512 MiB | `-Xms192m -Xmx256m -XX:MaxMetaspaceSize=96m -XX:ReservedCodeCacheSize=48m -XX:MaxDirectMemorySize=32m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC -Diceberg.worker.num-threads=2` |
 | `control-plane-api` | 384 MiB | `-Xms160m -Xmx224m -XX:MaxMetaspaceSize=96m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC` |
@@ -456,6 +456,7 @@ The Java workload uses one inventory connection and two concurrent order connect
 - **D16 is proven on the live stack:** a transaction stays open across the snapshot, so its changes have a lower LSN than the reads but a later place in commit order. As a check of the experiment itself, it was run once against a sink whose guard compared `source_lsn` alone, the rule from before M06. It failed, because the delete of that transaction was lost.
 - **Decision (owner-approved, 2026-12-16) — memory of the Connect workers:** the heap shrinks from 304 to 256 MiB, and glibc may use two malloc arenas. The limit stays 512 MiB, so the memory budget does not change.
   - **Reason:** repeated incremental snapshots filled the worker that runs the task until the kernel killed it. Without the limit it used 649 MiB: 514 MiB that the JVM accounts for (heap 304, metaspace 67, GC 55, code 30 and others) and about 135 MiB of native allocations outside it.
+  - **Result:** the task owner peaked at 489 MiB over four snapshots and a connector outage, and levelled off there. That leaves 23 MiB.
   - **Alternatives:** the arena limit alone did not prevent the kill. The smaller heap alone left 13 MiB. A larger container limit would use up the headroom that the `tls` profile (M16) needs.
 
 **PR:** [PR #23](https://github.com/utkarshmankad/cdc-lab/pull/23).

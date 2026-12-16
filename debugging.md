@@ -311,6 +311,6 @@ The outage experiments ([testing.md §8](testing.md)) check these runbooks again
 | `cdc-sink` stopped a second time within 15 minutes | `CdcSinkRestarting` | at the second start | when fewer than two starts lie within 15 minutes | H |
 | One Connect worker, ZooKeeper node or broker killed | none of the mandatory alerts | – | – | B |
 
-- **Losing one node of a tier** (M14, three runs on Colima): the task ran on another worker after 20–23 s, a new ZooKeeper leader was elected within 1.2 s, and the other brokers led every partition after 15–20 s.
+- **Losing one node of a tier** (M14, on Colima and GitHub runners): the task ran on another worker after 11–24 s, a new ZooKeeper leader was elected within 1.4 s, and the other brokers led every partition after 14–22 s.
 - **A 60 s sink outage raises no mandatory alert.** The lag reaches about 4,000 records at 60 changes/s, below the 10,000 of `CdcConsumerLagGrowing`, and the heartbeat age stays far below 300 s.
 - **After a pause of about 6 minutes** the slot drains 1.1 GiB of WAL within 8 to 31 s. Most of it is ballast, which the publication filters out.
