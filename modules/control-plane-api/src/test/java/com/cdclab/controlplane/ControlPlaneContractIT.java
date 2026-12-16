@@ -390,7 +390,7 @@ class ControlPlaneContractIT {
     String base = "/connectors/retail-pg-source";
     String config =
         JSON.writeValueAsString(
-            new ConnectorConfigBuilder()
+            new ConnectorConfigBuilder("")
                 .build(
                     SourceValidationTest.request(
                         "postgres-source", 5432, "slot_a", List.of("public.debezium_signal")))

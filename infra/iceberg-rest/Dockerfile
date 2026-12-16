@@ -6,6 +6,8 @@
 #   (mvn -C fails on any checksum mismatch); only the resolved runtime jars reach the final image.
 # * Both base images are pinned by digest. The server runs as a non-root user.
 # * JVM flags come from JAVA_OPTS (docker-compose.yml, architecture.md section 7).
+# * The upstream server speaks only HTTP. src/ holds a launcher that serves the same catalog over
+#   TLS 1.3; docker-compose.tls.yml selects it with REST_SERVER_CLASS.
 # * Configuration uses the server's CATALOG_* environment convention: CATALOG_URI -> uri,
 #   CATALOG_IO__IMPL -> io-impl ("__" becomes "-", "_" becomes ".").
 
@@ -15,6 +17,9 @@ WORKDIR /build
 COPY pom.xml ./
 RUN mvn -B -ntp -C -q dependency:copy-dependencies -DincludeScope=runtime -DoutputDirectory=/build/libs \
  && ls /build/libs | sort > /build/libs.txt
+COPY src/ ./src/
+RUN javac -Xlint:all,-processing,-classfile -Werror --release 21 -cp '/build/libs/*' -d /build/classes \
+      src/com/cdclab/catalog/TlsCatalogServer.java
 
 FROM eclipse-temurin:21-jre-alpine@sha256:5d7689f47d670aca766b9503a70bccc2d73b4eb9221ae8f714ae958313c4ce70
 
@@ -27,6 +32,7 @@ RUN apk upgrade --no-cache \
  && addgroup -S -g 10001 iceberg \
  && adduser -S -D -H -u 10001 -G iceberg iceberg
 COPY --from=resolve /build/libs/ /opt/iceberg-rest/libs/
+COPY --from=resolve /build/classes/ /opt/iceberg-rest/classes/
 COPY --from=resolve /build/libs.txt /opt/iceberg-rest/libs.txt
 
 USER 10001:10001
@@ -36,4 +42,4 @@ EXPOSE 8181
 # RESTCatalogServer logs its full catalog property map at INFO on start-up, including
 # jdbc.password and s3.secret-access-key. Its logger is fixed at WARN here (not overridable from
 # JAVA_OPTS ordering) so credentials never reach container logs.
-ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -Dorg.slf4j.simpleLogger.log.org.apache.iceberg.rest.RESTCatalogServer=warn -cp '/opt/iceberg-rest/libs/*' org.apache.iceberg.rest.RESTCatalogServer"]
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -Dorg.slf4j.simpleLogger.log.org.apache.iceberg.rest.RESTCatalogServer=warn -cp '/opt/iceberg-rest/classes:/opt/iceberg-rest/libs/*' ${REST_SERVER_CLASS:-org.apache.iceberg.rest.RESTCatalogServer}"]

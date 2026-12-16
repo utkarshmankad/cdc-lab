@@ -13,7 +13,7 @@ This document defines the multi-layered testing strategy for `cdc-lab`, mapped d
 | **Phase 8** | **Contract & Schema Check** | Generated OpenAPI vs committed `contracts/openapi.yaml` (and error-catalogue parity with [api.md](api.md)) + Avro compatibility matrix checks |
 | **Phases 9–12** | Static analysis, CodeQL, CVEs, Image scan | SpotBugs + FindSecBugs, CodeQL, dependency scan, container build & scan |
 | **Phase 13** | **Coverage Gate** | JaCoCo **≥ 80%** minimum line & branch coverage |
-| **Phase 14** | **Smoke Test** | Docker Compose stack startup + end-to-end CDC & observability sanity check |
+| **Phase 14** | **Smoke Test** | Docker Compose stack startup + end-to-end CDC & observability sanity check; nightly also on the TLS stack (§6.1) |
 | **Phase 15** | **Performance Test** | Baseline + **5x Flash-Sale Burst** (new products, rapid price changes, order spikes) |
 | **Phase 16** | **CI Gate** | Final pass/fail aggregator; blocks merge on any failed required gate |
 
@@ -75,6 +75,17 @@ Executed against the Docker Compose stack (full 22-container HA topology both lo
 4. Insert 1 product, 1 order, 1 order item, and 1 price change into `postgres-source`.
 5. Assert within 30s that `cdc-sink` committed rows to `retail_bronze.*` and `retail_silver.*` (verified via DuckDB query on MinIO/Iceberg).
 6. Assert Prometheus targets are `UP` and Grafana health + datasource proxy respond `200 OK`.
+
+### 6.1 TLS Smoke Test (nightly)
+`scripts/ci/smoke-tls.sh` proves the TLS stack of [security.md §1.1](security.md). It runs every night and on manual runs in the job `nightly-tls-smoke`. It is not a phase and does not gate pull requests; Phase 4 checks the configuration of the overlay on every change (`tls_config.bats`).
+1. Create new certificates and run the complete Phase 14 smoke test on the TLS stack.
+2. Every encrypted endpoint must offer TLS 1.3 with a certificate that verifies, including the host name, and must refuse TLS 1.2. MinIO cannot refuse TLS 1.2, which the test records.
+3. ZooKeeper, Kafka, Schema Registry, Connect, the Iceberg catalog, MinIO and PostgreSQL must refuse unencrypted access.
+4. ZooKeeper and the brokers' internal listener must refuse a client without certificate and one with a certificate of the service CA. Schema Registry and Connect must refuse a client without certificate.
+5. Kafka must refuse a wrong password, a write of `cdc-sink` to a change topic, and a read of `control-plane-api` from one.
+6. Every session of a service on both PostgreSQL servers must use TLS 1.3.
+
+Every refusal is checked next to an access that works, so a service that is down cannot pass.
 
 ---
 

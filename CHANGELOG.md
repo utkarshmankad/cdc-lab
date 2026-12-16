@@ -724,3 +724,42 @@ Maven Central answered HTTP 429 again and failed Phases 6 and 7 of PR #24, whose
 **Verification:** the script filled an empty repository with 572 MiB in 117 s. With that repository, every Maven command of `ci.yml` passed in offline mode, including the integration and contract tests and the coverage gate. A first version without the `test-compile` step failed this test, because `go-offline` resolves some versions differently. The workflow guard with its new tests, actionlint and shellcheck pass.
 
 **PR:** [PR #25](https://github.com/utkarshmankad/cdc-lab/pull/25).
+
+## 2026-12-16 — M16 local TLS stack
+
+Encrypt and authenticate the links between the infrastructure services with an overlay for the default stack, and prove every night that nothing else gets in. The default stack keeps its listeners, limits and JVM settings.
+
+| File | Change and reason |
+|---|---|
+| `docker-compose.tls.yml` | New. The overlay: TLS 1.3 on ZooKeeper, Kafka, Schema Registry, Connect, PostgreSQL, MinIO and the Iceberg catalog; SCRAM accounts and ACLs on Kafka; the one-shot `kafka-access`; memory settings that fit the old limits. |
+| `scripts/dev/gen-local-pki.sh`, `.gitignore` | New script that creates two CAs and the certificates in `.pki/`, which Git ignores. |
+| `infra/tls/kafka-access.sh` | New. Create the SCRAM accounts and least-privilege ACLs. |
+| `infra/tls/postgres-entrypoint.sh`, `infra/tls/pg_hba.conf` | New. Start PostgreSQL with TLS 1.3 and accept only encrypted network connections. |
+| `infra/iceberg-rest/src/com/cdclab/catalog/TlsCatalogServer.java`, `infra/iceberg-rest/Dockerfile` | New launcher that serves the catalog over TLS, which the upstream server cannot. The image compiles it; the default stack still runs the upstream class. |
+| `infra/kafka/broker-ready.sh`, `infra/zookeeper/zk-ready.sh` | Let the health checks speak TLS. |
+| `infra/prometheus/prometheus.yml`, `infra/prometheus/scrape/minio.yml`, `infra/prometheus/scrape/minio-tls.yml`, `docker-compose.yml` | Move the MinIO scrape jobs into a file of their own, so that the overlay can replace them. |
+| `.env.example` | Add the passwords of the six Kafka accounts. |
+| `modules/common-observability/src/main/java/com/cdclab/observability/KafkaClientSecurity.java`, `KafkaClientSecurityTest.java` | New. The Kafka client settings for a SCRAM account, shared by the sink and the API. |
+| `modules/cdc-sink/src/main/java/com/cdclab/sink/SinkConfig.java`, `CdcSinkApplication.java`, `SinkConfigTest.java` | Use the account, if there is one, in every Kafka client, and never print its password. |
+| `modules/control-plane-api/src/main/java/com/cdclab/controlplane/DlqIndexer.java` | Use the account, if there is one. |
+| `modules/control-plane-api/src/main/java/com/cdclab/controlplane/ConnectorConfigBuilder.java`, `ConnectorConfigBuilderTest.java`, `ControlPlaneContractIT.java` | Let the connector verify the source database on the TLS stack. Leave the Avro converters to the Connect workers, which have the same settings. |
+| `modules/traffic-generator/src/main/java/com/cdclab/traffic/Generator.java`, `SchemaEvolve.java`, `SchemaEvolveTest.java` | Read the service addresses from the environment; the defaults are unchanged. |
+| `scripts/ci/smoke-tls.sh`, `scripts/ci/lib/tls_probe.sh` | New. The TLS smoke test. |
+| `scripts/ci/lib/smoke.py`, `scripts/ci/stack-health.sh`, `scripts/ci/lib/connect_group_probe.py` | Probe the stack encrypted if it is the TLS stack. |
+| `scripts/ci/compose-budget.sh`, `scripts/ci/lib/compose_budget.py` | Check the merged overlay as well. |
+| `.github/workflows/ci.yml`, `scripts/ci/lib/workflow_guard.py`, `scripts/ci/tests/repo_guards.bats` | Add the job `nightly-tls-smoke`, and allow it on nightly and manual runs only. |
+| `scripts/ci/tests/tls_config.bats`, `scripts/ci/tests/observability_config.bats` | Reject an overlay that opens a link again, accepts older TLS or mounts another service's key; check that both MinIO scrape files agree. |
+| `security.md`, `specs.md`, `testing.md`, `debugging.md`, `architecture.md`, `api.md`, `README.md`, `.github/ci-cd-rules.md`, `plan.md`, `CHANGELOG.md` | Describe the TLS stack, its accounts, tests, runbook, usage and design decisions, the milestone status and this inventory. |
+
+**Tentative RCA — memory** (High confidence). With the JVM settings of the default stack, all three ZooKeeper nodes were OOM-killed at 192 MiB soon after the start, and a broker at 512 MiB under load. TLS adds Netty and native buffers, and G1 alone used 44 MiB for ZooKeeper's small heap. Smaller heaps, the serial collector for ZooKeeper and two malloc arenas solved it within the limits. The smoke test alone had passed before a broker was killed; only the Phase 15 load showed that.
+
+**Tentative RCA — connector** (High confidence). The first source connector failed with `certificate_required`. The client of the Avro converter ignores the key store of the JVM, so it now gets its own setting on the Connect workers.
+
+**Verification on Colima:**
+- `smoke-tls.sh` passed on a new stack in about 2 minutes: all eight tables 3.8 s after the insert, and all 83 checks. The brokers logged a denial for the three forbidden accesses of the test and for nothing else, so no service lacks an ACL.
+- The Phase 15 load passed all its thresholds on the TLS stack with the final settings: baseline freshness p95 2.8 s, API p95 15 ms, all 36,853 live rows identical, no restart or OOM kill, 4,835 MiB at most. An earlier run on the same settings is not counted, because the laptop went to sleep during it.
+- `schema-evolve` and Kafka UI (clusters, schemas, connectors and consumer groups) worked on the TLS stack. The five failure experiments were not run on it.
+- The default stack passed the Phase 14 smoke test: all eight tables after 3.8 s.
+- Maven: 242 unit tests, 19 integration tests, Spotless, Checkstyle, SpotBugs with FindSecBugs and the coverage gate pass.
+- Four deliberate mistakes in the overlay each failed `tls_config.bats`.
+- All 172 Bats tests pass (the Prometheus rule test ran in the pinned image, because `promtool` is not installed on the host), as do shellcheck, actionlint, gitleaks on the changes, the PII, forbidden-file and workflow guards and the Compose budget of both stacks (7,936 and 8,128 MiB).

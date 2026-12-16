@@ -1,0 +1,32 @@
+# MinIO over TLS (docker-compose.tls.yml). Keep in step with minio.yml.
+# MinIO needs a bearer token. minio-bootstrap creates it for the metrics-only account
+# prometheus_metrics and leaves it in the volume mounted over secrets/. Paths here are absolute:
+# Prometheus resolves relative ones against the directory of this file.
+scrape_configs:
+  - job_name: minio
+    metrics_path: /minio/v2/metrics/cluster
+    scheme: https
+    tls_config:
+      ca_file: /pki/ca.pem
+      min_version: TLS13
+    authorization:
+      credentials_file: /etc/prometheus/secrets/minio-metrics-token
+    static_configs:
+      - targets: ["minio:9000"]
+    relabel_configs:
+      - target_label: instance
+        replacement: minio
+
+  - job_name: minio-bucket
+    metrics_path: /minio/v2/metrics/bucket
+    scheme: https
+    tls_config:
+      ca_file: /pki/ca.pem
+      min_version: TLS13
+    authorization:
+      credentials_file: /etc/prometheus/secrets/minio-metrics-token
+    static_configs:
+      - targets: ["minio:9000"]
+    relabel_configs:
+      - target_label: instance
+        replacement: minio

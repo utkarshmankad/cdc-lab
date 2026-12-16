@@ -16,6 +16,10 @@ alerting:
     - static_configs:
         - targets: ["alertmanager:9093"]
 
+# MinIO is scraped over HTTP or, in the TLS stack, HTTPS: one of infra/prometheus/scrape/ is mounted.
+scrape_config_files:
+  - scrape/minio.yml
+
 scrape_configs:
   # JMX exporter java agent (infra/jmx-exporter), port 9404.
   - job_name: zookeeper
@@ -70,24 +74,6 @@ scrape_configs:
   - job_name: kafka-exporter
     static_configs:
       - targets: ["kafka-exporter:9308"]
-    relabel_configs: *instance_is_host
-
-  # MinIO needs a bearer token. minio-bootstrap creates it for the metrics-only account
-  # prometheus_metrics and leaves it in the volume mounted over secrets/.
-  - job_name: minio
-    metrics_path: /minio/v2/metrics/cluster
-    authorization:
-      credentials_file: secrets/minio-metrics-token
-    static_configs:
-      - targets: ["minio:9000"]
-    relabel_configs: *instance_is_host
-
-  - job_name: minio-bucket
-    metrics_path: /minio/v2/metrics/bucket
-    authorization:
-      credentials_file: secrets/minio-metrics-token
-    static_configs:
-      - targets: ["minio:9000"]
     relabel_configs: *instance_is_host
 
   # The observability stack itself.

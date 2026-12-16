@@ -10,8 +10,8 @@ This file is the canonical definition of the **16-phase CI/CD pipeline** require
 |---|---|---|
 | `pull_request` → `main` | All 16 phases, subject to the applicability matrix (§3) | **Yes** |
 | `push` → `main` (post-merge) | All 16 phases¹ | **No**: every phase runs |
-| `schedule` (nightly, 02:00 UTC) | All 16 phases¹ + 5 failure experiments (§6) | **No** |
-| `workflow_dispatch` | All 16 phases¹ + the failure experiments, in 1 or 3 consecutive rounds (§6) | **No** |
+| `schedule` (nightly, 02:00 UTC) | All 16 phases¹ + 5 failure experiments and the TLS smoke test (§6) | **No** |
+| `workflow_dispatch` | All 16 phases¹ + the failure experiments, in 1 or 3 consecutive rounds, and the TLS smoke test (§6) | **No** |
 
 ¹ Phase 2 (PR hygiene) has no PR to inspect on these events. Phase 1 marks it `not-applicable` with reason `non-pr-event`, so the gate accepts its `skipped` result (§2). No other phase may use this reason.
 
@@ -101,7 +101,7 @@ Every phase job declares `timeout-minutes` and least-privilege `permissions:` (d
 |---|---|---|---|---:|
 | 1 | **Detect project state** | `scripts/ci/detect-state.sh` | Emits change classes + per-phase `applicable`/`not-applicable` outputs as JSON | 5 |
 | 2 | **PR hygiene** | `scripts/ci/pr-hygiene.sh` | PR title is a Conventional Commit (`^(feat\|fix\|test\|refactor\|docs\|ci\|chore)(\(m\d{2}\|[a-z0-9-]+\))?: .+`); branch name matches [branching.md §2](../branching.md); `feat/mNN-*` PRs change `plan.md` for milestone `mNN` only and mark it `DONE` with `PR #<n>` and every checklist box ticked ([branching.md §4.1](../branching.md)); PR body contains a **Verification** section. Skipped on `push`/`schedule`. | 5 |
-| 3 | **Repo guards (PII, secrets, workflows)** | `gitleaks` (full history on nightly, diff on PR); `scripts/ci/pii-guard.sh`; `scripts/ci/forbidden-files.sh`; `actionlint`; `scripts/ci/workflow-guard.sh`; `scripts/ci/compose-budget.sh` | Zero secrets; zero PII patterns (emails, phone numbers, PANs) outside `example.com`/`example.org` synthetic allowlist; no `.env`, `*.pem`, `*.key`, `target/`, `.idea/`, `*.log`; workflows pass §5; compose: sum of `mem_limit` across **all services in all profiles** ≤ **8,192 MiB**, 3× ZooKeeper / Kafka, 3× Connect once `infra/kafka-connect/Dockerfile` exists or any `connect-N` service is declared (Connect arrives in M03; one-way, §3.2), `min.insync.replicas=2`, `unclean.leader.election.enable=false`, every Java service sets `-Xms`, `-Xmx`, `-XX:MaxMetaspaceSize`, `-XX:+ExitOnOutOfMemoryError` | 10 |
+| 3 | **Repo guards (PII, secrets, workflows)** | `gitleaks` (full history on nightly, diff on PR); `scripts/ci/pii-guard.sh`; `scripts/ci/forbidden-files.sh`; `actionlint`; `scripts/ci/workflow-guard.sh`; `scripts/ci/compose-budget.sh` | Zero secrets; zero PII patterns (emails, phone numbers, PANs) outside `example.com`/`example.org` synthetic allowlist; no `.env`, `*.pem`, `*.key`, `target/`, `.idea/`, `*.log`; workflows pass §5; compose: sum of `mem_limit` across **all services in all profiles** ≤ **8,192 MiB**, 3× ZooKeeper / Kafka, 3× Connect once `infra/kafka-connect/Dockerfile` exists or any `connect-N` service is declared (Connect arrives in M03; one-way, §3.2), `min.insync.replicas=2`, `unclean.leader.election.enable=false`, every Java service sets `-Xms`, `-Xmx`, `-XX:MaxMetaspaceSize`, `-XX:+ExitOnOutOfMemoryError`; the same for the result with `docker-compose.tls.yml` | 10 |
 | 4 | **Format and style** (incl. shell, compose, Prometheus, Alertmanager & Grafana config lint) | `mvn -B spotless:check checkstyle:check` (when a Maven project exists); `shellcheck` on `scripts/**`; `bats scripts/ci/tests/`; `docker compose config -q`; `promtool check rules infra/prometheus/*.rules.yml` and `promtool check config`; `amtool check-config infra/alertmanager/alertmanager.yml`; `jq empty` on every Grafana dashboard JSON plus a UID-uniqueness check | Zero violations; all configs parse and validate | 10 |
 | 5 | **Build and compile** | `mvn -B -DskipTests package` (Temurin 21) | All modules compile; `-Werror` on javac warnings | 15 |
 | 6 | **Unit tests** | `mvn -B test` | 100% pass; no Docker; JaCoCo exec uploaded | 15 |
@@ -156,7 +156,7 @@ The pipeline is implemented as **one** workflow, `.github/workflows/ci.yml`, con
 | `phase-16-ci-gate` | `Phase 16 / CI gate` | 1–15, `if: always()` |
 
 - Every job 2–15 reads Phase 1's `applicable` output in its job-level `if:`; no other `if:` may skip a phase (§5.1).
-- The nightly failure experiments (§6) run in a separate job, `nightly-experiments`, in the same workflow. Its `if:` admits only the `schedule` and `workflow_dispatch` events, which `workflow-guard.sh` checks. It is **not** one of the 16 phases and is **not** in Phase 16's `needs:`.
+- The nightly failure experiments (§6) and the TLS smoke test run in two separate jobs, `nightly-experiments` and `nightly-tls-smoke`, in the same workflow. Their `if:` admits only the `schedule` and `workflow_dispatch` events, which `workflow-guard.sh` checks. They are **not** among the 16 phases and **not** in Phase 16's `needs:`.
 - Build outputs needed downstream (Phase 5 jars, Phase 6/7 JaCoCo exec files, Phase 12 images) pass between jobs via `actions/upload-artifact` / `actions/download-artifact` (images as `docker save` tarballs), subject to §5.3 redaction and 7-day expiry.
 - `ci.yml` with all 16 jobs is delivered by milestone **M00** ([branching.md §0](../branching.md)); jobs 4–15 contain their real commands from M00 onward and report `not-applicable` (`no-maven-project` / `no-compose-stack`) until M01 delivers `pom.xml` and `docker-compose.yml`.
 
@@ -220,6 +220,7 @@ In addition to all 16 phases (no path filtering), the nightly run starts `traffi
   gh workflow run ci.yml --ref <branch> -f experiment_rounds=3
   ```
 - The redacted Compose logs of the job are uploaded as `experiment-logs`.
+- **TLS smoke test** (M16): the job `nightly-tls-smoke` runs `scripts/ci/smoke-tls.sh` ([testing.md §6.1](../testing.md)) on a runner of its own, with the images of Phase 12. The same rules apply: no merge gate, also on manual runs, and a nightly failure opens a `ci-nightly-failure` issue. Its logs are uploaded as `tls-smoke-logs`.
 - An open `ci-nightly-failure` issue blocks the next release tag (§5 of [branching.md](../branching.md)) until it is resolved.
 
 ---

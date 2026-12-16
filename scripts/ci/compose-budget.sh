@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Phase 3 - memory budget and HA topology guard for docker-compose.yml (all profiles).
+# Phase 3 - memory budget and HA topology guard for docker-compose.yml (all profiles), alone and with
+# the TLS overlay docker-compose.tls.yml.
 # Logic lives in lib/compose_budget.py. Before M02 there is no compose file: nothing to check.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -14,5 +15,12 @@ env_args=()
 if [[ -f "$root/.env.example" ]]; then
   env_args=(--env-file "$root/.env.example")
 fi
-docker compose --project-directory "$root" "${env_args[@]}" --profile '*' config --format json \
-  | REPO_ROOT="$root" python3 -I "$here/lib/compose_budget.py"
+check() { # COMPOSE-FILE...
+  echo "compose-budget: $*"
+  docker compose --project-directory "$root" "${env_args[@]}" "${@/#/--file=$root/}" --profile '*' config --format json \
+    | REPO_ROOT="$root" python3 -I "$here/lib/compose_budget.py"
+}
+check docker-compose.yml
+if [[ -f "$root/docker-compose.tls.yml" ]]; then
+  check docker-compose.yml docker-compose.tls.yml
+fi

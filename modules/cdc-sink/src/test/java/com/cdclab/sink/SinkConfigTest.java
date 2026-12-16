@@ -105,4 +105,20 @@ class SinkConfigTest {
         .containsEntry("s3.access-key-id", "cdc_sink_rw")
         .containsEntry("s3.path-style-access", "true");
   }
+
+  @Test
+  void everyKafkaClientUsesTheScramAccountAndItsPasswordIsNeverPrinted() {
+    Map<String, String> env = new HashMap<>(SECRET_ONLY);
+    env.put("KAFKA_SASL_USERNAME", "cdc-sink");
+    env.put("KAFKA_SASL_PASSWORD", "unit-test-kafka");
+    SinkConfig config = SinkConfig.fromEnv(env);
+    assertThat(CdcSinkApplication.consumerProperties(config))
+        .containsEntry("security.protocol", "SASL_SSL")
+        .containsKey("sasl.jaas.config");
+    assertThat(CdcSinkApplication.producerProperties(config))
+        .containsEntry("sasl.mechanism", "SCRAM-SHA-512");
+    assertThat(config.toString()).doesNotContain("unit-test-kafka");
+    assertThat(CdcSinkApplication.consumerProperties(SinkConfig.fromEnv(SECRET_ONLY)))
+        .doesNotContainKey("security.protocol");
+  }
 }

@@ -7,12 +7,15 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 
 public final class Generator {
+  static final String SOURCE_URL =
+      "jdbc:postgresql://postgres-source:5432/retail?connectTimeout=5&socketTimeout=10";
+
   private Generator() {}
 
   public static void main(String[] args) {
     try {
       run(
-          "jdbc:postgresql://postgres-source:5432/retail?connectTimeout=5&socketTimeout=10",
+          System.getenv().getOrDefault("CDC_SOURCE_URL", SOURCE_URL),
           System.getenv("CDC_TRAFFIC_GEN_PASSWORD"),
           RetailWorkloadModel.BASELINE,
           new RetailWorkloadModel.Mix(120, Integer.parseInt(args[0]), 0, 40),

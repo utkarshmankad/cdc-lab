@@ -222,6 +222,7 @@ public final class CdcSinkApplication implements AutoCloseable {
 
   static Properties consumerProperties(SinkConfig config) {
     Properties properties = new Properties();
+    properties.putAll(config.kafkaSecurity());
     properties.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, config.bootstrapServers());
     properties.put(ConsumerConfig.GROUP_ID_CONFIG, config.groupId());
     properties.put(ConsumerConfig.CLIENT_ID_CONFIG, APPLICATION);
@@ -239,6 +240,7 @@ public final class CdcSinkApplication implements AutoCloseable {
 
   static Properties producerProperties(SinkConfig config) {
     Properties properties = new Properties();
+    properties.putAll(config.kafkaSecurity());
     properties.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, config.bootstrapServers());
     properties.put(ProducerConfig.CLIENT_ID_CONFIG, APPLICATION + "-dlq");
     properties.put(ProducerConfig.ACKS_CONFIG, "all");
@@ -248,6 +250,7 @@ public final class CdcSinkApplication implements AutoCloseable {
 
   static void ensureDlqTopic(SinkConfig config) {
     Properties properties = new Properties();
+    properties.putAll(config.kafkaSecurity());
     properties.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, config.bootstrapServers());
     properties.put(AdminClientConfig.CLIENT_ID_CONFIG, APPLICATION + "-admin");
     try (Admin admin = Admin.create(properties)) {

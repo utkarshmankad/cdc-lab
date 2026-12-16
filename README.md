@@ -99,6 +99,26 @@ The test starts the full stack with the built images, registers `retail-pg-sourc
 
 The stack stays up for inspection. Repeat runs within the API idempotency window reuse the registration and write fresh UUIDs. A conflicting registration fails the test. Use `docker compose down` to stop the local stack and retain its volumes.
 
+### Run the stack with TLS
+
+The TLS stack encrypts and authenticates the links between ZooKeeper, Kafka, Connect, Schema Registry, PostgreSQL, MinIO and the Iceberg catalog ([security.md §1.1](security.md)). It is an overlay, so it replaces the default stack instead of running beside it. Remove the default stack with its volumes first: a connector that was registered without TLS cannot connect to the encrypted database.
+
+```bash
+docker compose --profile '*' down -v
+docker compose build
+scripts/ci/smoke-tls.sh
+```
+
+The script creates certificates in `.pki/`, runs the smoke test on the encrypted stack, and checks that unencrypted and unauthorized access is refused. To start the stack without the test:
+
+```bash
+scripts/dev/gen-local-pki.sh
+export COMPOSE_FILE=docker-compose.yml:docker-compose.tls.yml
+docker compose up -d --wait
+```
+
+`COMPOSE_FILE` makes every later `docker compose` command in this shell use the overlay; `unset COMPOSE_FILE` returns to the default stack. The certificates are valid for 90 days. After creating new ones, recreate the stack with `docker compose up -d --force-recreate --wait`.
+
 ### Step 3: Launch the 22-Container HA Stack
 ```bash
 docker compose up -d

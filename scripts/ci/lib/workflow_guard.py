@@ -42,7 +42,7 @@ PHASE_JOBS: dict[str, tuple[str, int, set[str]]] = {
     "phase-15-performance": ("Phase 15 / Performance test", 20, {"phase-01-detect", "phase-14-smoke"}),
     "phase-16-ci-gate": ("Phase 16 / CI gate", 5, set()),
 }
-OPTIONAL_JOBS = {"nightly-experiments"}
+OPTIONAL_JOBS = {"nightly-experiments", "nightly-tls-smoke"}
 # The only job that fills and saves the Maven cache (section 4.4).
 CACHE_WRITER = "phase-04-format"
 CACHE_KEY_FILES = "${{ env.MAVEN_CACHE_KEY_FILES }}"
@@ -52,6 +52,7 @@ ELEVATED: dict[str, dict[str, str]] = {
     "phase-10-codeql": {"security-events": "write", "actions": "read"},
     "phase-11-dependencies": {"pull-requests": "read"},
     "nightly-experiments": {"issues": "write"},
+    "nightly-tls-smoke": {"issues": "write"},
 }
 
 
@@ -182,11 +183,11 @@ def check_ci_structure(path: str, doc: dict) -> list[str]:
                 errors.append(f"{where}: if: must read needs.phase-01-detect.outputs.run_{number}")
             if "always()" in condition:
                 errors.append(f"{where}: always() is only allowed on phase 16")
-    nightly = jobs.get("nightly-experiments")
-    if nightly is not None:
+    for job_id in sorted(OPTIONAL_JOBS & set(jobs)):
+        nightly = jobs[job_id]
         events = set(re.findall(r"github\.event_name == '(\w+)'", str(nightly.get("if", ""))))
         if events != {"schedule", "workflow_dispatch"}:
-            errors.append(f"{path}:nightly-experiments: must run on schedule and workflow_dispatch only (section 6)")
+            errors.append(f"{path}:{job_id}: must run on schedule and workflow_dispatch only (section 6)")
     return errors
 
 

@@ -11,13 +11,17 @@ Output (parsed by stack_health.py, section "connect-group"):
   group=<id> error=<code> state=<state> protocol_type=<type>
   member client_id=<client.id> host=<client host>        (one line per member)
 
-Usage: connect_group_probe.py GROUP_ID BROKER[,BROKER...]   (BROKER = host:port)
+With PKI_DIR the probe uses TLS 1.3 with tls.crt and tls.key from that directory and checks the
+brokers against ca.pem (the internal listener of docker-compose.tls.yml).
+
+Usage: connect_group_probe.py GROUP_ID BROKER[,BROKER...] [PKI_DIR]   (BROKER = host:port)
 Exit 0 when a coordinator answered DescribeGroups, 1 otherwise.
 """
 
 from __future__ import annotations
 
 import socket
+import ssl
 import struct
 import sys
 
@@ -25,6 +29,7 @@ FIND_COORDINATOR = 10
 DESCRIBE_GROUPS = 15
 CLIENT_ID = b"cdc-lab-stack-health"
 TIMEOUT_SECONDS = 10.0
+tls: ssl.SSLContext | None = None
 
 
 class Reader:
@@ -68,8 +73,26 @@ def request(api_key: int, correlation_id: int, body: bytes) -> bytes:
     return struct.pack(">i", len(payload)) + payload
 
 
+def connect(host: str, port: int) -> socket.socket:
+    conn = socket.create_connection((host, port), timeout=TIMEOUT_SECONDS)
+    if tls is None:
+        return conn
+    try:
+        return tls.wrap_socket(conn, server_hostname=host)
+    except BaseException:
+        conn.close()
+        raise
+
+
+def tls_context(directory: str) -> ssl.SSLContext:
+    context = ssl.create_default_context(cafile=f"{directory}/ca.pem")
+    context.minimum_version = ssl.TLSVersion.TLSv1_3
+    context.load_cert_chain(f"{directory}/tls.crt", f"{directory}/tls.key")
+    return context
+
+
 def exchange(host: str, port: int, frame: bytes, correlation_id: int) -> Reader:
-    with socket.create_connection((host, port), timeout=TIMEOUT_SECONDS) as conn:
+    with connect(host, port) as conn:
         conn.sendall(frame)
         size = struct.unpack(">i", recv_exact(conn, 4))[0]
         reader = Reader(recv_exact(conn, size))
@@ -117,9 +140,12 @@ def describe_group(host: str, port: int, group: str) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 3:
-        print("usage: connect_group_probe.py GROUP_ID BROKER[,BROKER...]", file=sys.stderr)
+    global tls
+    if len(argv) not in (3, 4):
+        print("usage: connect_group_probe.py GROUP_ID BROKER[,BROKER...] [PKI_DIR]", file=sys.stderr)
         return 2
+    if len(argv) == 4:
+        tls = tls_context(argv[3])
     group, brokers = argv[1], [b for b in argv[2].split(",") if b]
     for broker in brokers:
         host, _, port = broker.rpartition(":")

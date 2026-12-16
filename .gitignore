@@ -24,6 +24,8 @@ codeql-sarif/
 *.key
 *.p12
 *.jks
+# Certificates of the TLS stack (scripts/dev/gen-local-pki.sh)
+.pki/
 
 # Local data volumes (MinIO, PostgreSQL, Prometheus, Grafana)
 data/

@@ -3,12 +3,30 @@
 ## 1. Security Scope & Deployment Posture
 `cdc-lab` is a **local Proof-of-Concept (POC)** CDC platform running inside an isolated Docker Compose bridge network (`cdc-net`). Because it is a POC application, formal enterprise CVE-blocking SLAs and public bug-bounty disclosure workflows are out of scope; however, strong authentication, least-privilege access, input validation, and data-flow hygiene are enforced by design.
 
-- **Local POC Transport (`cdc-net`):** Inter-service communication (ZooKeeper, Kafka, Kafka Connect, Schema Registry, PostgreSQL, MinIO, Iceberg REST) runs inside the isolated `cdc-net` Docker bridge network to stay within the **≤ 8,192 MiB** Colima memory budget. An optional Docker Compose **`tls` profile** demonstrates encrypted Kafka/HTTP transport.
+- **Local POC Transport (`cdc-net`):** Inter-service communication (ZooKeeper, Kafka, Kafka Connect, Schema Registry, PostgreSQL, MinIO, Iceberg REST) runs inside the isolated `cdc-net` Docker bridge network to stay within the **≤ 8,192 MiB** Colima memory budget. The optional **TLS stack** (§1.1) encrypts and authenticates these links.
 - **Production Hardening Baseline:** When promoted beyond a POC to production, the deployment MUST enforce:
   1. **TLS 1.3 / mTLS** for all service-to-service traffic (Kafka listeners, Connect REST, Schema Registry, PostgreSQL `sslmode=verify-full`, MinIO HTTPS, Iceberg REST).
   2. **SASL/SCRAM-SHA-512** (or mTLS) authentication and Kafka ACLs per topic/consumer group.
   3. **External Production OIDC/OAuth2 IdP** replacing `mock-oauth2-server`.
   4. **External Secrets Manager / KMS** (no `.env` plaintext credentials) and strict network segmentation.
+
+### 1.1 TLS Stack
+`docker-compose.tls.yml` is an overlay for the default stack that shows items 1 and 2 of the baseline locally ([README §4](README.md)). `scripts/ci/smoke-tls.sh` proves it every night ([testing.md §6.1](testing.md)).
+
+| Link | Encryption | Who may connect |
+|---|---|---|
+| ZooKeeper quorum; brokers → ZooKeeper (2281) | TLS 1.3 | Cluster certificates only |
+| Broker ↔ broker, operator scripts (9093) | TLS 1.3 | Cluster certificates only |
+| Kafka clients (9092) | TLS 1.3 | SASL/SCRAM-SHA-512 accounts, limited by ACLs (§4) |
+| Schema Registry, Kafka Connect REST | TLS 1.3 | Any lab certificate |
+| Both PostgreSQL servers | TLS 1.3, clients use `sslmode=verify-full` | SCRAM-SHA-256 password; connections without TLS match no `pg_hba.conf` rule |
+| MinIO | TLS 1.3 with every lab client | S3 account. MinIO has no setting that refuses TLS 1.2 |
+| Iceberg REST catalog | TLS 1.3 | Anyone on `cdc-net`, as on the default stack |
+
+- **Certificates:** `scripts/dev/gen-local-pki.sh` creates them on the machine that uses them, in `.pki/`, which Git ignores. They are valid for 90 days. The CA keys are deleted after the last certificate is signed. Each service mounts only its own private key.
+- **Two CAs:** the cluster CA signs the certificates of ZooKeeper, the brokers and the operator (`lab-admin`), and ZooKeeper and the brokers' internal listener trust no other. A stolen certificate of an application therefore does not open ZooKeeper, which stores the SCRAM credentials.
+- **Private keys in `.pki/`** are readable by every user inside the container that mounts them, because the images run as different users. The directory is closed to other users of the host. This is acceptable for throw-away local keys only.
+- **Not shown locally:** the external IdP and the secrets manager (items 3 and 4), network segmentation, and TLS for the Control-Plane API, the test issuer, the metrics endpoints and the web interfaces. Passwords still come from `.env`.
 
 ---
 
@@ -58,7 +76,7 @@ Access to the Control-Plane API is partitioned across three distinct OAuth2 clie
 
 ## 4. Least-Privilege Infrastructure Service Accounts
 
-No application service connects as PostgreSQL `SUPERUSER` or MinIO root administrator:
+No application service connects as PostgreSQL `SUPERUSER` or MinIO root administrator. The Kafka accounts exist on the TLS stack, where the brokers deny whatever no ACL allows (`infra/tls/kafka-access.sh`); the default stack has no Kafka authentication:
 
 | Component | Service Account | Granted Privileges (Least Privilege) | Denied / Guarded |
 |---|---|---|---|
@@ -74,7 +92,12 @@ No application service connects as PostgreSQL `SUPERUSER` or MinIO root administ
 | `minio` | `iceberg_readonly` | `s3:GetObject`, `s3:ListBucket` on `cdc-lakehouse` (used by DuckDB verification) | Zero write/delete permissions |
 | `minio` | `iceberg_rest_catalog` | `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:ListBucket` on `cdc-lakehouse/warehouse/*` (used by `iceberg-rest` to write table metadata, including `UpdateSchema` commits from `traffic-generator schema-evolve`) | No bucket creation/deletion or IAM admin actions |
 | `minio` | `prometheus_metrics` | `admin:Prometheus`: read the metrics endpoints. `minio-bootstrap` derives its bearer token and shares it with Prometheus through a volume | No object access, no IAM admin actions |
-| `kafka` | `control-plane-api` consumer | Read `cdc.dlq` only (consumer group `control-plane-dlq-indexer`) | No produce; no access to data topics (enforced by ACLs in the Production Hardening Baseline) |
+| `kafka` | `control-plane-api` | Read `cdc.dlq` (consumer group `control-plane-dlq-indexer`) | No produce; no access to data topics |
+| `kafka` | `cdc-sink` | Read `cdc.public.*` (consumer group `cdc-sink`); create and write `cdc.dlq` | No write to the change topics |
+| `kafka` | `connect` | Own topics `connect-*` and worker group; create and write `cdc.public.*` and `__debezium-heartbeat.*` | No access to `cdc.dlq`, `_schemas` or other groups |
+| `kafka` | `schema-registry` | Own topic `_schemas` and group; describe `__consumer_offsets` | No access to data topics |
+| `kafka` | `kafka-exporter` | Describe topics, groups and the cluster | No payloads |
+| `kafka` | `kafka-ui` (profile `ui`) | Read and describe every topic | No writes, no administration |
 | Kafka Connect | DB password | Supplied to workers as env var `CDC_SOURCE_DB_PASSWORD` and referenced in connector config as `${env:CDC_SOURCE_DB_PASSWORD}` (`EnvVarConfigProvider`) | Never in `control_plane` DB, audit rows, API responses, or Connect REST output |
 
 ---

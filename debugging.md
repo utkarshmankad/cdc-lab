@@ -126,6 +126,19 @@ Before applying remediation, record a **Tentative RCA** based on the findings ga
   - *If JVM container OOMKilled:* `-Xmx` + off-heap/Metaspace (e.g., Parquet buffers in `cdc-sink`) exceeded `mem_limit` (*High confidence*).
 - **Safe Remediation:** Tune batch size (`max.poll.records`) or GC flags (`-XX:MaxMetaspaceSize`) within the container's `mem_limit`; verify total Compose limits stay at **≤ 7,296 MiB** (`≤ 8,192 MiB` hard cap).
 
+### TLS Stack: Handshake, Login and ACL Failures
+For the stack with `docker-compose.tls.yml` ([security.md §1.1](security.md)). `scripts/ci/stack-health.sh` detects it and probes it encrypted.
+
+| Finding | Likely cause | Check or remedy |
+|---|---|---|
+| `certificate_required` in a client's log | The client sends no certificate. Some clients ignore the JVM's key store and need their own setting, as the Avro converter does | Key store settings of that client in `docker-compose.tls.yml` |
+| `certificate_expired` or `certificate_unknown` everywhere | Certificates older than 90 days, or created again while the stack was running | `scripts/dev/gen-local-pki.sh`, then `docker compose up -d --force-recreate --wait` |
+| `SaslAuthenticationException` | The password in `.env` changed after `kafka-access` created the account | `docker compose up kafka-access` sets it again; it can run at any time |
+| `TopicAuthorizationException`, `GroupAuthorizationException` | No ACL allows the access | `docker logs kafka-1 2>&1 \| grep -i denied`; the ACLs are in `infra/tls/kafka-access.sh` |
+| `no pg_hba.conf entry … no encryption` | The client connects without TLS | `sslmode=verify-full` in its address |
+| The connector fails after a change between the two stacks | It keeps the database settings it was registered with | Remove the stack with its volumes, as in [README §4](README.md) |
+| `400 Invalid SNI` from `iceberg-rest` | The request names another host, such as `127.0.0.1` | Use `https://iceberg-rest:8181` |
+
 ### Runbook H: `cdc-sink` Crash Loop, Rising Lag & Small-File Build-Up
 Written after [incident #16](https://github.com/utkarshmankad/cdc-lab/issues/16). The full record is at the end of this runbook. The sink has compacted its own tables since then (Decision D17 in [architecture.md §4.2](architecture.md)), so this situation now means that maintenance has stopped or cannot keep up.
 

@@ -134,9 +134,11 @@ guard_copy() { # sed expression applied to a copy of ci.yml
   [[ "$output" == *"name must be exactly 'Phase 16 / CI gate'"* ]]
 }
 
-@test "workflow-guard limits the failure experiments to nightly and manual runs" {
+@test "workflow-guard limits the nightly jobs to nightly and manual runs" {
   run guard_copy "s#github.event_name == 'workflow_dispatch') \&\&#github.event_name == 'pull_request') \&\&#"
   [ "$status" -eq 1 ]
+  [[ "$output" == *"nightly-experiments: must run"* ]]
+  [[ "$output" == *"nightly-tls-smoke: must run"* ]]
   [[ "$output" == *"must run on schedule and workflow_dispatch only"* ]]
 }
 

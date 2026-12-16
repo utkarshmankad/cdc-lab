@@ -9,7 +9,7 @@ class ConnectorConfigBuilderTest {
   @Test
   void constrainedConfig() throws Exception {
     var config =
-        new ConnectorConfigBuilder()
+        new ConnectorConfigBuilder("")
             .build(
                 SourceValidationTest.request(
                     "postgres-source",
@@ -27,6 +27,22 @@ class ConnectorConfigBuilderTest {
         .containsEntry("signal.data.collection", "public.debezium_signal")
         .containsEntry("tombstones.on.delete", "false")
         .containsEntry("publication.autocreate.mode", "disabled")
-        .containsEntry("value.converter.schema.registry.url", "http://schema-registry:8081");
+        .doesNotContainKeys("database.sslmode", "value.converter", "key.converter");
+  }
+
+  @Test
+  void aTlsStackVerifiesTheDatabase() throws Exception {
+    var config =
+        new ConnectorConfigBuilder("/pki/ca.pem")
+            .build(
+                SourceValidationTest.request(
+                    "postgres-source",
+                    5432,
+                    "slot_2",
+                    List.of("public.products", "public.debezium_signal", "public.cdc_heartbeat")))
+            .config();
+    assertThat(config)
+        .containsEntry("database.sslmode", "verify-full")
+        .containsEntry("database.sslrootcert", "/pki/ca.pem");
   }
 }

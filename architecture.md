@@ -219,6 +219,15 @@ The Prometheus JMX exporter runs as an in-process `-javaagent` (no extra contain
 | `kafka-ui` (profile `ui`) | 512 MiB | `-Xms96m -Xmx192m -XX:MaxMetaspaceSize=128m -XX:MaxDirectMemorySize=64m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC` |
 | **Total Ceiling (22 core + `traffic-generator` and `kafka-ui` on-demand)** | **7,808 MiB** (7,168 MiB core) | **384 MiB headroom under 8,192 MiB limit** with the `load` and `ui` profiles active |
 
+**TLS stack** (`docker-compose.tls.yml`, [security.md §1.1](security.md)): the limits stay the same. The one-shot `kafka-access` adds 192 MiB while it runs, so all services in all profiles add up to 8,128 MiB including `minio-bootstrap`. Only these settings differ:
+
+| Service | JVM / Engine Memory Tuning on the TLS stack |
+|---|---|
+| `zookeeper-1..3` | `-Xms64m -Xmx96m -XX:MaxMetaspaceSize=32m -XX:MaxDirectMemorySize=24m -XX:+ExitOnOutOfMemoryError -XX:+UseSerialGC`, `MALLOC_ARENA_MAX=2` |
+| `kafka-1..3` | `-Xms256m -Xmx256m`, the other flags as above, `MALLOC_ARENA_MAX=2` |
+| `schema-registry` | As above, with `MALLOC_ARENA_MAX=2` |
+| `kafka-access` (one-shot, 192 MiB) | `-Xms32m -Xmx64m -XX:MaxMetaspaceSize=64m -XX:+ExitOnOutOfMemoryError -XX:+UseSerialGC` |
+
 ---
 
 ## 8. Architecture Change Log
@@ -475,3 +484,17 @@ The Java workload uses one inventory connection and two concurrent order connect
 - **Credentials:** only the one-off container receives the `schema_evolver` password and the `cdc-operator` client secret, by `docker compose run -e`. The long-running load keeps its DML-only account ([security.md §4](security.md)). A separate Compose service would have used 128 MiB of the memory budget.
 
 **PR:** [PR #24](https://github.com/utkarshmankad/cdc-lab/pull/24).
+
+### 2026-12-16 — M16 local TLS stack
+
+`docker-compose.tls.yml` encrypts and authenticates the links that the Production Hardening Baseline names ([security.md §1.1](security.md)). The default stack keeps its open listeners, limits and JVM settings.
+
+- **An overlay instead of a Compose profile:** plan.md and specs.md spoke of a `tls` profile. A profile can only switch services on, not change the settings of running ones, and a second, encrypted set of services would exceed the memory ceiling. The overlay changes the same services in place. Phase 3 checks its budget and HA settings as well.
+- **Brokers use certificates, clients use SCRAM:** ZooKeeper-based brokers read SCRAM accounts from ZooKeeper, so the first broker could not log in with one that does not exist yet. With mutual TLS between the brokers, the one-shot `kafka-access` can create every account and ACL through the normal tools once the cluster is up.
+- **Two CAs:** ZooKeeper accepts every certificate its CA signed, and the applications need certificates for Schema Registry and Connect. A separate cluster CA keeps them out of ZooKeeper.
+- **Iceberg REST over TLS:** the upstream `RESTCatalogServer` speaks only HTTP. A launcher of about 60 lines in `infra/iceberg-rest/src/` serves the same catalog through Jetty with TLS 1.3. The default stack still runs the upstream class.
+- **Converter settings moved:** the API no longer repeats the Avro converters in the connector configuration. The Connect workers have the same settings, and on the TLS stack they also hold the key store, which must not appear in a connector configuration.
+- **Service addresses from the environment:** `traffic-generator` reads them like the other services. Their defaults are the old constants.
+- **Memory:** the first version failed. All three ZooKeeper nodes were killed at 192 MiB within two minutes, because TLS needs Netty and G1 alone used 44 MiB for this small heap. A broker was killed at 512 MiB during the Phase 15 load; with the old settings and no limit, a broker held 521 MiB that could not be reclaimed. With the settings of §7, the same load peaked at 161 of 192 and 475 of 512 MiB, of which 155 and 435 MiB could not be reclaimed.
+- **Cost of encryption on Colima:** the Phase 15 load passes every threshold on the TLS stack (baseline freshness p95 2.8 s, API p95 15 ms, lag below 50 after 1.6 s of cooldown).
+- **Limits:** MinIO cannot refuse TLS 1.2. The API, the test issuer, the metrics endpoints and the web interfaces stay HTTP.
