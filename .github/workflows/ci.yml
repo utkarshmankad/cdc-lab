@@ -29,6 +29,11 @@ concurrency:
 
 env:
   CDC_IMAGE_TAG: ci
+  # The Maven cache is found by the hash of these files, so every job must use the same list.
+  MAVEN_CACHE_KEY_FILES: |
+    **/pom.xml
+    .mvn/wrapper/maven-wrapper.properties
+    scripts/ci/warm-maven-cache.sh
 
 jobs:
   phase-01-detect:
@@ -174,12 +179,18 @@ jobs:
       - name: CI script tests (bats)
         run: bats scripts/ci/tests/
       - name: Set up Java (when a Maven project exists)
+        id: java
         if: ${{ hashFiles('pom.xml') != '' }}
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "21"
           cache: maven
+          cache-dependency-path: ${{ env.MAVEN_CACHE_KEY_FILES }}
+      - name: Fill the Maven cache (first run with these POMs)
+        # This job runs before every other Maven job and is the only one that saves the cache.
+        if: ${{ hashFiles('pom.xml') != '' && steps.java.outputs.cache-hit != 'true' }}
+        run: scripts/ci/warm-maven-cache.sh
       - name: Run Spotless and Checkstyle
         if: ${{ hashFiles('pom.xml') != '' }}
         run: mvn -B -ntp spotless:check checkstyle:check
@@ -223,6 +234,8 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: maven
+          cache-dependency-path: ${{ env.MAVEN_CACHE_KEY_FILES }}
+          cache-read-only: true
       - name: Compile and package (javac -Werror is configured in the parent POM)
         run: mvn -B -ntp -DskipTests package
       - name: Upload module jars
@@ -253,6 +266,8 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: maven
+          cache-dependency-path: ${{ env.MAVEN_CACHE_KEY_FILES }}
+          cache-read-only: true
       - name: Unit tests (no Docker)
         run: mvn -B -ntp test
       - name: Redact test reports
@@ -291,6 +306,8 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: maven
+          cache-dependency-path: ${{ env.MAVEN_CACHE_KEY_FILES }}
+          cache-read-only: true
       - name: Integration tests (Testcontainers)
         run: mvn -B -ntp verify -Pintegration
       - name: Redact test reports
@@ -303,13 +320,6 @@ jobs:
           path: modules/*/target/jacoco-it.exec
           if-no-files-found: error
           retention-days: 7
-      - name: Preserve resolved dependencies for the coverage job
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: maven-integration-dependencies
-          path: ~/.m2/repository/
-          if-no-files-found: error
-          retention-days: 1
       - name: Upload test reports
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -336,6 +346,8 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: maven
+          cache-dependency-path: ${{ env.MAVEN_CACHE_KEY_FILES }}
+          cache-read-only: true
       - name: Avro compatibility matrix and OpenAPI generation
         run: mvn -B -ntp verify -Pcontracts
       - name: OpenAPI parity (generated vs contracts/openapi.yaml, error catalogue vs api.md)
@@ -358,6 +370,8 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: maven
+          cache-dependency-path: ${{ env.MAVEN_CACHE_KEY_FILES }}
+          cache-read-only: true
       - name: SpotBugs (threshold Medium) + FindSecBugs (all security patterns)
         run: mvn -B -ntp compile spotbugs:check
 
@@ -423,6 +437,8 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: maven
+          cache-dependency-path: ${{ env.MAVEN_CACHE_KEY_FILES }}
+          cache-read-only: true
       - name: Resolve the full Maven model and dependencies before scanning
         if: ${{ hashFiles('pom.xml') != '' }}
         run: ./mvnw -B -ntp test-compile
@@ -510,6 +526,8 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: maven
+          cache-dependency-path: ${{ env.MAVEN_CACHE_KEY_FILES }}
+          cache-read-only: true
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: jacoco-unit
@@ -518,11 +536,6 @@ jobs:
         with:
           name: jacoco-integration
           path: modules
-      - name: Restore dependencies verified by this run's integration job
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: maven-integration-dependencies
-          path: ~/.m2/repository
       - name: Merge unit + integration coverage and enforce >= 80% line and branch per module
         run: mvn -B -ntp -Pcoverage-gate compile jacoco:merge jacoco:check
 

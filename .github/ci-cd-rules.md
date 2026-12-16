@@ -160,6 +160,13 @@ The pipeline is implemented as **one** workflow, `.github/workflows/ci.yml`, con
 - Build outputs needed downstream (Phase 5 jars, Phase 6/7 JaCoCo exec files, Phase 12 images) pass between jobs via `actions/upload-artifact` / `actions/download-artifact` (images as `docker save` tarballs), subject to §5.3 redaction and 7-day expiry.
 - `ci.yml` with all 16 jobs is delivered by milestone **M00** ([branching.md §0](../branching.md)); jobs 4–15 contain their real commands from M00 onward and report `not-applicable` (`no-maven-project` / `no-compose-stack`) until M01 delivers `pom.xml` and `docker-compose.yml`.
 
+### 4.4 Maven Cache
+Maven Central limits downloads (HTTP 429) and has failed phases that had nothing to do with the change. One run therefore downloads its Maven artifacts at most once:
+- **Phase 4 is the only job that saves the cache.** It runs before every other Maven job. If there is no cache for the current POMs, `scripts/ci/warm-maven-cache.sh` downloads what all jobs need. A saved cache never changes, so a job that saved an incomplete one would spoil it for all others. Nothing is saved if Phase 4 fails.
+- **Every other Maven job** sets `cache-read-only: true`. All jobs build the cache key from `MAVEN_CACHE_KEY_FILES`. `workflow-guard.sh` checks both.
+- **The cache only saves downloads.** Without it, every job still fetches what it needs. It skips no check, and Maven verifies what it downloads as before.
+- **Not covered:** the `infra/iceberg-rest` image build (Phases 7 and 12) downloads inside Docker.
+
 ---
 
 ## 5. Workflow Integrity Rules (enforced by Phase 3 `workflow-guard.sh`)
