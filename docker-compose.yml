@@ -142,7 +142,9 @@ x-connect-env: &connect-env
   CONNECT_CONFIG_PROVIDERS_ENV_CLASS: "org.apache.kafka.common.config.provider.EnvVarConfigProvider"
   CONNECT_CONFIG_PROVIDERS_ENV_PARAM_ALLOWLIST_PATTERN: "^CDC_SOURCE_DB_PASSWORD$$"
   CDC_SOURCE_DB_PASSWORD: "${CDC_SOURCE_DB_PASSWORD:?set CDC_SOURCE_DB_PASSWORD in .env (cp .env.example .env)}"
-  KAFKA_HEAP_OPTS: "-Xms256m -Xmx304m"
+  # The worker that runs the task needs about 220 MiB beside the heap (architecture.md section 7, M14).
+  KAFKA_HEAP_OPTS: "-Xms256m -Xmx256m"
+  MALLOC_ARENA_MAX: "2"
   KAFKA_JVM_PERFORMANCE_OPTS: "-XX:MaxMetaspaceSize=96m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC"
   KAFKA_OPTS: "-javaagent:/usr/share/java/cp-base-new/jmx_prometheus_javaagent-0.20.0.jar=9404:/opt/cdc-lab/jmx-exporter.yml"
 

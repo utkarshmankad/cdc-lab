@@ -152,7 +152,8 @@ def snapshot(source, duckdb, rows, summary, check):
         positions, samples = latest, samples + 1
         return expected | held <= {key for kind, key, _ in result if kind == "read"}
 
-    lab.wait_for(complete, 180, "the snapshot did not read every row", 0, check)
+    # The table grows with every run: three rounds on a GitHub runner took up to 133 s.
+    lab.wait_for(complete, 300, "the snapshot did not read every row", 0, check)
     summary["snapshot_s"] = time.monotonic() - started
     _, end = lab.offsets()
     orders = sum(end[key] - start[key] for key in end if key[0] == "cdc.public.orders")

@@ -76,7 +76,7 @@ Before applying remediation, record a **Tentative RCA** based on the findings ga
 ### Runbook B: Kafka Connect Worker Crash (`connect-1..3`)
 - **Typical Findings:** One of `connect-1..3` exited (`ExitCode=137` if OOM, or `SIGKILL`); `count(up{job="kafka-connect"}) == 2`; rebalance spikes in Dashboard 2.
 - **Tentative RCA Matrix:**
-  - *If `OOMKilled=true`:* Connect JVM heap + native buffers exceeded `512 MiB` `mem_limit` (*High confidence*).
+  - *If `OOMKilled=true`:* Connect JVM heap + native buffers exceeded `512 MiB` `mem_limit` (*High confidence*). Incremental snapshots fill the worker that runs the task; check that it has the settings of [architecture.md §7](architecture.md). With the earlier heap of 304 MiB, repeated snapshots led to this kill (M14).
   - *If `ExitCode=137` without OOM or manual kill:* External container termination / Experiment #2 (*High confidence*).
 - **Safe Remediation:** Verify remaining 2 workers rebalanced Task 0 and lag is draining; restart the crashed worker container (`docker compose up -d connect-1`) to restore full 3-worker HA redundancy.
 - **What to expect:** until the group rebalances, the API still reports the task as `RUNNING` on the dead worker, so compare its `workerId` with the containers. No mandatory alert fires (section 5). The new owner repeats the changes since the last committed source offset, at most about 10 s of them. They appear twice in Bronze and once in Silver.

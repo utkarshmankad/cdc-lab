@@ -632,7 +632,7 @@ The hosted results are from [run 49477108587](https://github.com/utkarshmankad/c
 
 ## 2026-12-15 — M14 worker crash and incremental snapshot experiments
 
-Automate failure experiments 2 and 4 against the live stack, including the loss of one ZooKeeper node and one broker. No application code, service or memory limit changes.
+Automate failure experiments 2 and 4 against the live stack, including the loss of one ZooKeeper node and one broker. Fix the JVM settings of the Connect workers, which did not fit their memory limit. No application code, service or memory limit changes.
 
 | File | Change and reason |
 |---|---|
@@ -642,10 +642,19 @@ Automate failure experiments 2 and 4 against the live stack, including the loss 
 | `scripts/experiments/lib/sink_outage.py` | Use the shared helpers for the steady lag and the service start. |
 | `scripts/ci/lib/perf_metrics.py` | Name the `psql` command of the load role, so that a session can stay open. |
 | `scripts/ci/tests/experiments.bats` | Test the new logic, including the restart of a killed node after a failed check. |
+| `docker-compose.yml`, `docs/m03-source-connect.md` | Connect workers: heap 256 instead of 304 MiB and two malloc arenas (owner-approved 2026-12-16). |
+| `scripts/ci/tests/kafka_connect_config.bats` | Keep both settings on all three workers. |
 | `debugging.md` | Extend Runbook B with the stale task owner, replays and the restart of a ZooKeeper node or broker; add the observed takeover times. |
 | `testing.md`, `README.md`, `architecture.md`, `plan.md`, `CHANGELOG.md` | Describe the measurements, the usage, the design, the milestone status and this inventory. |
 
 **Tentative RCA.** *The first snapshot run ended with "generator sessions are still open":* the check that the load has stopped counts every session of the load role, and the experiment still held its own open transaction session. The session is now closed right after its commit (High confidence; the next run passed).
+
+**Tentative RCA: Connect worker killed for lack of memory.**
+- *Symptoms:* `connect-1` was OOM-killed one second after a connector resumed onto 1.1 GiB of WAL. It had served three snapshots before. In a later run it was killed during the third snapshot itself. Another worker took over and Silver equalled the source.
+- *Findings:* the resident memory of the task owner rose to the 512 MiB limit during the snapshots. With a limit of 1 GiB it reached 649 MiB: 514 MiB in the JVM's native memory tracking, with a full heap of 304 MiB, and about 135 MiB outside it.
+- *First hypothesis, rejected:* too many malloc arenas alone. With two arenas the worker was still killed.
+- *Root cause:* heap, JVM overhead and native allocations together exceed the limit (High confidence; measured).
+- *Fix:* a heap of 256 MiB and two arenas. The heap in use fell to 45–80 MiB after garbage collections, so 256 MiB is enough.
 
 **Check of the experiment itself.** Against a sink whose guard compared `source_lsn` alone, `incremental-snapshot.sh` failed with "missing Silver soft deletes". That sink existed only in a temporary copy.
 
@@ -661,4 +670,4 @@ Automate failure experiments 2 and 4 against the live stack, including the loss 
 
 <!-- hosted -->
 
-**PR:** [PR #PENDING](https://github.com/utkarshmankad/cdc-lab/pull/PENDING).
+**PR:** [PR #23](https://github.com/utkarshmankad/cdc-lab/pull/23).

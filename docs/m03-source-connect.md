@@ -5,7 +5,7 @@ M03 adds the CDC source and capture tier to the M02 streaming layer:
 | Service | Image | `mem_limit` | Engine / JVM settings (architecture.md §7) |
 |---|---|---:|---|
 | `postgres-source` | `postgres:16-alpine` (16.16), pinned by digest | 384 MiB | `shared_buffers=96MB`, `work_mem=4MB`, `max_connections=60` |
-| `connect-1..3` | `cdc-lab/kafka-connect:${CDC_IMAGE_TAG}`, built from [`infra/kafka-connect/Dockerfile`](../infra/kafka-connect/Dockerfile) | 512 MiB each | `-Xms256m -Xmx304m -XX:MaxMetaspaceSize=96m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC` |
+| `connect-1..3` | `cdc-lab/kafka-connect:${CDC_IMAGE_TAG}`, built from [`infra/kafka-connect/Dockerfile`](../infra/kafka-connect/Dockerfile) | 512 MiB each | `-Xms256m -Xmx256m -XX:MaxMetaspaceSize=96m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC`, `MALLOC_ARENA_MAX=2` (both since M14) |
 
 The configured total is now 4,352 MiB across 11 services, inside the 8,192 MiB ceiling. Phase 3 now enforces Connect ×3, because `infra/kafka-connect/Dockerfile` exists (M02 owner decision).
 

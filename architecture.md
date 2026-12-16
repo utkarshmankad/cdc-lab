@@ -201,7 +201,7 @@ The Prometheus JMX exporter runs as an in-process `-javaagent` (no extra contain
 |---|---:|---|
 | `zookeeper-1..3` (each) | 192 MiB | `-Xms96m -Xmx128m -XX:MaxMetaspaceSize=32m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC` |
 | `kafka-1..3` (each) | 512 MiB | `-Xms256m -Xmx320m -XX:MaxMetaspaceSize=64m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC` |
-| `connect-1..3` (each) | 512 MiB | `-Xms256m -Xmx304m -XX:MaxMetaspaceSize=96m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC` (Debezium + Avro converter classes need the larger metaspace) |
+| `connect-1..3` (each) | 512 MiB | `-Xms256m -Xmx256m -XX:MaxMetaspaceSize=96m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC`, and `MALLOC_ARENA_MAX=2` in the environment (Debezium + Avro converter classes need the larger metaspace; the task owner needs about 220 MiB beside the heap) |
 | `schema-registry` | 320 MiB | `-Xms128m -Xmx192m -XX:MaxMetaspaceSize=64m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC` |
 | `cdc-sink` | 512 MiB | `-Xms192m -Xmx256m -XX:MaxMetaspaceSize=96m -XX:ReservedCodeCacheSize=48m -XX:MaxDirectMemorySize=32m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC -Diceberg.worker.num-threads=2` |
 | `control-plane-api` | 384 MiB | `-Xms160m -Xmx224m -XX:MaxMetaspaceSize=96m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC` |
@@ -448,11 +448,14 @@ The Java workload uses one inventory connection and two concurrent order connect
 
 ### 2026-12-15 — M14 crash and snapshot experiments
 
-`scripts/experiments/worker-crash.sh` and `incremental-snapshot.sh` use the helpers of M13. No service, port, credential, memory limit or application code changes.
+`scripts/experiments/worker-crash.sh` and `incremental-snapshot.sh` use the helpers of M13. No service, port, credential, memory limit or application code changes. The JVM settings of the Connect workers do, see below.
 
 - **Which node is killed:** the specifications ask for `docker kill connect-1`. After a takeover the task runs elsewhere, and killing `connect-1` would then prove nothing. The script therefore also kills the task owner if that is another worker. For ZooKeeper it kills the leader, and for Kafka the active controller.
 - **Broker return:** a killed broker starts again only after 45 s. Its ZooKeeper session lives for 18 s, and a broker that starts earlier exits with an error ([M03 record](docs/m03-source-connect.md)). Compose has no restart policy for the streaming tier, so this does not happen by itself.
 - **End of an incremental snapshot:** the API does not know it (M09). The experiment derives it from the reads in Bronze.
 - **D16 is proven on the live stack:** a transaction stays open across the snapshot, so its changes have a lower LSN than the reads but a later place in commit order. As a check of the experiment itself, it was run once against a sink whose guard compared `source_lsn` alone, the rule from before M06. It failed, because the delete of that transaction was lost.
+- **Decision (owner-approved, 2026-12-16) — memory of the Connect workers:** the heap shrinks from 304 to 256 MiB, and glibc may use two malloc arenas. The limit stays 512 MiB, so the memory budget does not change.
+  - **Reason:** repeated incremental snapshots filled the worker that runs the task until the kernel killed it. Without the limit it used 649 MiB: 514 MiB that the JVM accounts for (heap 304, metaspace 67, GC 55, code 30 and others) and about 135 MiB of native allocations outside it.
+  - **Alternatives:** the arena limit alone did not prevent the kill. The smaller heap alone left 13 MiB. A larger container limit would use up the headroom that the `tls` profile (M16) needs.
 
-**PR:** [PR #PENDING](https://github.com/utkarshmankad/cdc-lab/pull/PENDING).
+**PR:** [PR #23](https://github.com/utkarshmankad/cdc-lab/pull/23).
