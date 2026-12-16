@@ -184,7 +184,8 @@ Every HTTP request passes through an ordered Spring Boot filter/interceptor chai
 ### 6.2 Schema Evolution Architecture (Expand-and-Contract)
 1. **Compatible Evolution (`BACKWARD` / `FULL`):**
    - Step A: Apply additive Iceberg schema change (`table.updateSchema().addColumn(...)`) with the `traffic-generator schema-evolve` CLI, which talks to `iceberg-rest` (the REST catalog server writes the new metadata file using its own `iceberg_rest_catalog` MinIO account). `control-plane-api` has no Iceberg access.
-   - Step B: Execute `ALTER TABLE ... ADD COLUMN ...` on `postgres-source`.
+   - Pre-check: The same CLI reads the registered schema from Schema Registry, adds the optional column, and submits the result to `POST /api/v1/schemas/{subject}/compatibility-check` as client `cdc-operator`. Anything but a positive verdict ends the run before the source is touched.
+   - Step B: Execute `ALTER TABLE ... ADD COLUMN ...` on `postgres-source` as `schema_evolver`. The statement waits at most 300 ms for its lock and then tries again, because every writer queues behind it while it waits.
    - Step C: Debezium registers new Avro schema version; Schema Registry validates compatibility; `cdc-sink` reads new field seamlessly without restarting.
 2. **Incompatible Evolution Verification:** A candidate breaking schema (e.g., dropping a non-defaulted required field under `BACKWARD`, or removing a field under `FORWARD` / `*_TRANSITIVE`) is submitted to `POST /api/v1/schemas/{subject}/compatibility-check`, which calls Schema Registry's compatibility API and returns `422 SCHEMA_INCOMPATIBLE`, proving enforcement across `BACKWARD`, `FORWARD`, `FULL`, `NONE`, and `*_TRANSITIVE` modes.
    - Breaking DDL is never applied to the live source in experiments: Schema Registry would reject Debezium's registration with its native `409`, and the connector task would move to `FAILED` (triggering `CdcConnectorDown`; see [debugging.md Runbook E](debugging.md)).
@@ -460,3 +461,17 @@ The Java workload uses one inventory connection and two concurrent order connect
   - **Alternatives:** the arena limit alone did not prevent the kill. The smaller heap alone left 13 MiB. A larger container limit would use up the headroom that the `tls` profile (M16) needs.
 
 **PR:** [PR #23](https://github.com/utkarshmankad/cdc-lab/pull/23).
+
+### 2026-12-16 — M15 schema evolution
+
+`traffic-generator schema-evolve` adds `products.category` in the order of §6.2, and `scripts/experiments/schema-evolution.sh` runs it under load. No service, port, memory limit or JVM setting changes.
+
+- **A container of its own:** the CLI runs with `docker compose run` from the `traffic-generator` image ([README §5](README.md)). The load generator and a second JVM would not fit one 128 MiB container. The CLI peaks at about 90 MiB. While it runs, the limits of all running containers add up to 7,424 MiB.
+- **No object-store access:** the CLI links `iceberg-core` only. The REST catalog server writes the table metadata with its own account.
+- **Repeatable steps:** each step is skipped if it is already done, and a column of another type ends the run. A rejected check leaves an unused optional column in Silver, which is harmless.
+- **Schema text from the registry:** the API returns only metadata of a subject, so the CLI reads the registered schema from Schema Registry. The API contract is unchanged.
+- **Fixed evolution:** the CLI takes no column name. The specifications name one evolution, and a general DDL tool would need input validation and wider review.
+- **Repeated experiment runs:** the script first clears and drops the column of an earlier run in the source, so that each run evolves the stream again. The values become `NULL` before the drop, because dropping a column emits no change events. The column stays in Silver, which is only ever expanded.
+- **Credentials:** only the one-off container receives the `schema_evolver` password and the `cdc-operator` client secret, by `docker compose run -e`. The long-running load keeps its DML-only account ([security.md §4](security.md)). A separate Compose service would have used 128 MiB of the memory budget.
+
+**PR:** [PR #24](https://github.com/utkarshmankad/cdc-lab/pull/24).

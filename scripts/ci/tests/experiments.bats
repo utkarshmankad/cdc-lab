@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# Pure logic of the failure experiments (plan.md M13 and M14). The scripts themselves need the live stack.
+# Pure logic of the failure experiments (plan.md M13 to M15). The scripts themselves need the live stack.
 load test_helper
 
 probe() {
@@ -274,6 +274,113 @@ writer.start()
 writer.join(5)
 rejects(writer.check)
 rejects(writer.finish)'
+}
+
+envelope='
+import json
+import schema_evolution as evolution
+def envelope(*extra):
+    row = [{"name": "product_id", "type": "string"}, {"name": "sku", "type": "string"}, *extra]
+    return {"type": "record", "name": "Envelope", "namespace": "cdc.public.products", "fields": [
+        {"name": "before", "type": ["null", {"type": "record", "name": "Value", "fields": row}], "default": None},
+        {"name": "after", "type": ["null", "Value"], "default": None}]}
+def names(schema):
+    return [field["name"] for field in evolution.row_fields(schema)]
+v1 = envelope()
+v2 = evolution.evolved(v1)
+'
+
+@test "the evolved schema adds one optional column and leaves the original alone" {
+  probe "$envelope"'
+assert names(v1) == ["product_id", "sku"] and names(v2) == ["product_id", "sku", "category"]
+assert evolution.row_fields(v2)[-1] == {"name": "category", "type": ["null", "string"], "default": None}
+assert evolution.evolved(v2) == v2
+rejects(evolution.row_fields, {"fields": []})'
+}
+
+@test "every candidate differs from the latest schema in exactly one way" {
+  probe "$envelope"'
+found = evolution.candidates(v2)
+assert list(found) == list(evolution.REJECTED_BY)
+optional, required, removed, default = found.values()
+assert names(optional) == names(required) == names(v2) + ["season"]
+assert "default" in evolution.row_fields(optional)[-1] and "default" not in evolution.row_fields(required)[-1]
+assert names(removed) == ["product_id", "category"]
+assert names(default) == names(v2) and "default" not in evolution.row_fields(default)[-1]
+assert names(v2) == ["product_id", "sku", "category"]
+assert all(modes <= set(evolution.MODES) - {"NONE"} for modes in evolution.REJECTED_BY.values())'
+}
+
+@test "the mode check needs the expected verdict of every candidate in all 7 modes" {
+  probe "$envelope"'
+state = {}
+evolution.set_mode = lambda mode: state.update(mode=mode)
+evolution.accepted = lambda name: state["mode"] not in evolution.REJECTED_BY[name]
+schemas = {name: name for name in evolution.REJECTED_BY}
+assert evolution.check_modes(schemas) == (18, 10)
+evolution.accepted = lambda name: True
+rejects(evolution.check_modes, schemas)
+evolution.accepted = lambda name: False
+rejects(evolution.check_modes, schemas)'
+}
+
+@test "only 422 SCHEMA_INCOMPATIBLE counts as a rejected schema" {
+  probe "$envelope"'
+import io
+from urllib.error import HTTPError
+def answer(code, error):
+    def post(*args, **kwargs):
+        raise HTTPError("http://api", code, "", {}, io.BytesIO(json.dumps({"errorCode": error}).encode()))
+    lab.post = post
+answer(422, "SCHEMA_INCOMPATIBLE")
+assert evolution.accepted(v1) is False
+for code, error in ((422, "UNSUPPORTED_COLLECTION"), (400, "VALIDATION_ERROR"), (503, "SCHEMA_REGISTRY_UNREACHABLE")):
+    answer(code, error)
+    rejects(evolution.accepted, v1)
+lab.post = lambda *args, **kwargs: {"compatible": True}
+assert evolution.accepted(v1) is True'
+}
+
+@test "the experiment accepts only a run of the CLI that altered the source" {
+  probe '
+import schema_evolution as evolution
+def cli(text):
+    lab.smoke.docker = lambda *args, **kwargs: text
+cli("LAKEHOUSE present\nCOMPATIBLE FULL\nSOURCE added")
+evolution.evolve("FULL")
+rejects(evolution.evolve, "BACKWARD")
+cli("LAKEHOUSE added\nCOMPATIBLE FULL\nSOURCE present")
+rejects(evolution.evolve, "FULL")
+cli("LAKEHOUSE added")
+rejects(evolution.evolve, "FULL")'
+}
+
+@test "the credentials of schema-evolve reach only its own container" {
+  probe '
+import schema_evolution as evolution
+calls = []
+def docker(*args, env=None, **kwargs):
+    calls.append((args, env))
+    return "owner-pw" if "printenv" in args else "LAKEHOUSE added\nCOMPATIBLE FULL\nSOURCE added"
+lab.smoke.docker = docker
+evolution.evolve("FULL")
+args, env = calls[-1]
+assert env["CDC_SCHEMA_EVOLVER_PASSWORD"] == "owner-pw" and "owner-pw" not in " ".join(args)'
+  run sed -n '/^  traffic-generator:/,/^  # On demand/p' "$REPO_ROOT/docker-compose.yml"
+  [[ "$output" == *CDC_TRAFFIC_GEN_PASSWORD* ]]
+  [[ "$output" != *SCHEMA_EVOLVER* ]]
+}
+
+@test "the generator image starts the load or the schema evolution, and nothing else" {
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  printf '#!/bin/sh\necho "java $*"\n' >"$BATS_TEST_TMPDIR/bin/java"
+  chmod +x "$BATS_TEST_TMPDIR/bin/java"
+  entrypoint="$REPO_ROOT/modules/traffic-generator/entrypoint.sh"
+  JAVA_OPTS="-Xms48m -Xmx80m" PATH="$BATS_TEST_TMPDIR/bin:$PATH" run "$entrypoint" schema-evolve
+  [ "$status" -eq 0 ]
+  [ "$output" = "java -Xms48m -Xmx80m -cp generator.jar:lib/* com.cdclab.traffic.SchemaEvolve" ]
+  run "$entrypoint" drop-table
+  [ "$status" -eq 2 ]
 }
 
 # docker stub: answers the retained bytes of the slot and adds 100 bytes per batch.

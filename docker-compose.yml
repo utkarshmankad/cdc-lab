@@ -701,6 +701,8 @@ services:
     environment:
       JAVA_OPTS: "-Xms48m -Xmx80m -XX:MaxMetaspaceSize=32m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC"
       CDC_TRAFFIC_GEN_PASSWORD: "${CDC_TRAFFIC_GEN_PASSWORD:?set CDC_TRAFFIC_GEN_PASSWORD in .env}"
+      # The credentials of schema-evolve are not here: only the one-off container that runs it gets
+      # them (README section 5).
 
   # On demand: docker compose --profile ui up -d kafka-ui
   # Topics, messages (Avro decoded), consumer lag, schemas and connectors in the browser. Read-only:

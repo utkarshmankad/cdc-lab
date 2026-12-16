@@ -437,21 +437,23 @@ M04 and M07 depend only on M03, so they may proceed in parallel. M10 needs both 
 - **Verification:** Each script passed three runs in a row on Colima and three in a row in the nightly job on GitHub runners ([run 49695295377](https://github.com/utkarshmankad/cdc-lab/actions/runs/49695295377), started manually). The task moved to another worker within 11–24 s; the loss of the ZooKeeper leader or the Kafka controller was tolerated as well. Silver equalled the source after every run, no Kafka offset was missing from Bronze, and no mandatory alert fired during the crashes. The snapshot script fails against a sink with the LSN guard from before M06. The experiments exposed Connect workers that did not fit their memory limit; their heap is now 256 MiB (owner-approved).
 
 ### M15 — Experiment 3: schema evolution across compatibility modes
-- **Status:** PENDING
+- **Status:** DONE (PR #24)
 - **Depends on:** M14
 - **Branch:** `feat/m15-experiment-schema-evolution`
 - **Sub-milestones:**
-  - [ ] M15.1 — `traffic-generator schema-evolve` CLI (role `schema_evolver`):
+  - [x] M15.1 — `traffic-generator schema-evolve` CLI (role `schema_evolver`):
     - Iceberg `UpdateSchema` expansion;
     - compatibility pre-check through the API;
     - then source `ALTER TABLE`.
-  - [ ] M15.2 — `schema-evolution.sh`:
+  - [x] M15.2 — `schema-evolution.sh`:
     - `products.category` is added and appears in Parquet;
     - a candidate schema is checked against all 7 modes;
     - incompatible candidates are rejected with 422 and never applied to the source.
-  - [ ] M15.3 — Unit and integration tests for the CLI; coverage ≥ 80%.
+  - [x] M15.3 — Unit and integration tests for the CLI; coverage ≥ 80%.
 - **Done when:**
-  - [ ] All 5 experiments pass in one nightly run (acceptance criterion 6).
+  - [x] All 5 experiments pass in one nightly run (acceptance criterion 6).
+- **PR:** [PR #24](https://github.com/utkarshmankad/cdc-lab/pull/24)
+- **Verification:** All 5 experiments passed three rounds in a row in the nightly job on GitHub runners ([run 49743190825](https://github.com/utkarshmankad/cdc-lab/actions/runs/49743190825), started manually), and `schema-evolution.sh` passed three in a row on Colima as well. The new column reached Silver within 6.0 s under load. All 28 combinations of candidate schema and compatibility mode gave the expected verdict: 18 accepted, 10 rejected with 422. Silver equalled the source after every run, no Kafka offset was missing from Bronze, and no mandatory alert fired during the evolution. 235 unit and 19 integration tests and the coverage gate pass.
 
 ---
 

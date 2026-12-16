@@ -3,42 +3,19 @@ package com.cdclab.traffic;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import java.nio.file.Path;
-import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.concurrent.Executors;
 import org.junit.jupiter.api.Test;
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.wait.strategy.Wait;
-import org.testcontainers.utility.MountableFile;
 
 class WorkloadIT {
   @Test
   void concurrentOrdersAndPairedMarkdownsCommitAsTrafficRole() throws Exception {
-    try (var pg =
-        new GenericContainer<>(
-                "postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6")
-            .withCommand("postgres", "-c", "wal_level=logical")
-            .withEnv("POSTGRES_DB", "retail")
-            .withEnv("POSTGRES_PASSWORD", "test-local")
-            .withEnv("CDC_SOURCE_DB_PASSWORD", "test-local")
-            .withEnv("CDC_SLOT_ADMIN_PASSWORD", "test-slot")
-            .withEnv("CDC_SIGNAL_WRITER_PASSWORD", "test-local")
-            .withEnv("CDC_TRAFFIC_GEN_PASSWORD", "test-local")
-            .withEnv("CDC_SCHEMA_EVOLVER_PASSWORD", "test-local")
-            .withEnv("CDC_PG_EXPORTER_PASSWORD", "test-local")
-            .withCopyFileToContainer(
-                MountableFile.forHostPath(
-                    Path.of("../../infra/postgres-source").toAbsolutePath().normalize()),
-                "/docker-entrypoint-initdb.d/")
-            .withExposedPorts(5432)
-            .waitingFor(Wait.forListeningPort())) {
-      pg.start();
-      String url = "jdbc:postgresql://" + pg.getHost() + ":" + pg.getMappedPort(5432) + "/retail";
-      try (var db = DriverManager.getConnection(url, "traffic_gen_user", "test-local");
-          var lane1 = DriverManager.getConnection(url, "traffic_gen_user", "test-local");
-          var lane2 = DriverManager.getConnection(url, "traffic_gen_user", "test-local");
+    try (var pg = new SourceDatabase()) {
+      String url = pg.url();
+      try (var db = pg.connect("traffic_gen_user");
+          var lane1 = pg.connect("traffic_gen_user");
+          var lane2 = pg.connect("traffic_gen_user");
           var pool = Executors.newFixedThreadPool(3)) {
         var run = new Workload(new RetailWorkloadModel(17), db, lane1, lane2, pool);
         run.launch(128);

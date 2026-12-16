@@ -50,10 +50,10 @@ def epoch(stamp):
 # Control-plane API -----------------------------------------------------------------------------
 
 
-def post(path, body, expected=200, method="POST"):
+def post(path, body, expected=200, method="POST", role="operator"):
     # Tokens live for 15 minutes, less than an experiment, so every call gets a fresh one.
     headers = {"Content-Type": "application/json", "Idempotency-Key": str(uuid4())}
-    return smoke.request(smoke.API + path, smoke.bearer("operator"), json.dumps(body).encode(),
+    return smoke.request(smoke.API + path, smoke.bearer(role), json.dumps(body).encode(),
                          headers, expected, method)
 
 
