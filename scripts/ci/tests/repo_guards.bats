@@ -149,6 +149,12 @@ guard_copy() { # sed expression applied to a copy of ci.yml
   [[ "$output" != *"phase-04-format: only"* ]]
 }
 
+@test "workflow-guard rejects the Maven of the runner, which cannot use the cache" {
+  run guard_copy 's#run: ./mvnw -B -ntp test#run: mvn -B -ntp test#'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"phase-06-unit: use ./mvnw"* ]]
+}
+
 @test "workflow-guard rejects a job with its own Maven cache key" {
   run guard_copy '/cache-dependency-path:/d'
   [ "$status" -eq 1 ]

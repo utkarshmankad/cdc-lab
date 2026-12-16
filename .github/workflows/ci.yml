@@ -193,7 +193,7 @@ jobs:
         run: scripts/ci/warm-maven-cache.sh
       - name: Run Spotless and Checkstyle
         if: ${{ hashFiles('pom.xml') != '' }}
-        run: mvn -B -ntp spotless:check checkstyle:check
+        run: ./mvnw -B -ntp spotless:check checkstyle:check
       - name: Compose file validity
         if: ${{ hashFiles('docker-compose.yml') != '' }}
         run: |
@@ -237,7 +237,7 @@ jobs:
           cache-dependency-path: ${{ env.MAVEN_CACHE_KEY_FILES }}
           cache-read-only: true
       - name: Compile and package (javac -Werror is configured in the parent POM)
-        run: mvn -B -ntp -DskipTests package
+        run: ./mvnw -B -ntp -DskipTests package
       - name: Upload module jars
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -269,7 +269,7 @@ jobs:
           cache-dependency-path: ${{ env.MAVEN_CACHE_KEY_FILES }}
           cache-read-only: true
       - name: Unit tests (no Docker)
-        run: mvn -B -ntp test
+        run: ./mvnw -B -ntp test
       - name: Redact test reports
         if: ${{ always() }}
         run: scripts/ci/redact-logs.sh modules
@@ -309,7 +309,7 @@ jobs:
           cache-dependency-path: ${{ env.MAVEN_CACHE_KEY_FILES }}
           cache-read-only: true
       - name: Integration tests (Testcontainers)
-        run: mvn -B -ntp verify -Pintegration
+        run: ./mvnw -B -ntp verify -Pintegration
       - name: Redact test reports
         if: ${{ always() }}
         run: scripts/ci/redact-logs.sh modules
@@ -349,7 +349,7 @@ jobs:
           cache-dependency-path: ${{ env.MAVEN_CACHE_KEY_FILES }}
           cache-read-only: true
       - name: Avro compatibility matrix and OpenAPI generation
-        run: mvn -B -ntp verify -Pcontracts
+        run: ./mvnw -B -ntp verify -Pcontracts
       - name: OpenAPI parity (generated vs contracts/openapi.yaml, error catalogue vs api.md)
         run: scripts/ci/openapi-parity.sh
 
@@ -373,7 +373,7 @@ jobs:
           cache-dependency-path: ${{ env.MAVEN_CACHE_KEY_FILES }}
           cache-read-only: true
       - name: SpotBugs (threshold Medium) + FindSecBugs (all security patterns)
-        run: mvn -B -ntp compile spotbugs:check
+        run: ./mvnw -B -ntp compile spotbugs:check
 
   phase-10-codeql:
     name: Phase 10 / CodeQL (SAST)
@@ -537,7 +537,7 @@ jobs:
           name: jacoco-integration
           path: modules
       - name: Merge unit + integration coverage and enforce >= 80% line and branch per module
-        run: mvn -B -ntp -Pcoverage-gate compile jacoco:merge jacoco:check
+        run: ./mvnw -B -ntp -Pcoverage-gate compile jacoco:merge jacoco:check
 
   phase-14-smoke:
     name: Phase 14 / Smoke test

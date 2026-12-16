@@ -761,6 +761,8 @@ Encrypt and authenticate the links between the infrastructure services with an o
 - `schema-evolve` and Kafka UI (clusters, schemas, connectors and consumer groups) worked on the TLS stack. The five failure experiments were not run on it.
 - The default stack passed the Phase 14 smoke test: all eight tables after 3.8 s.
 - The first hosted run failed in Phase 4: the Docker Compose version of the runner ignores `!reset` inside a shared block, so ZooKeeper's unencrypted port would have stayed open there. `tls_config.bats` caught it. The overlay now sets the port to 0.
+
+**Tentative RCA — Maven cache** (High confidence). A hosted run of this milestone failed in Phase 5 with HTTP 429 although the complete cache of PR #25 had been restored. The wrapper's Maven 3.10.3 fills the cache and records each artifact under a hashed repository key. The jobs ran the Maven 3.9 of the runner, which does not accept that key and downloaded everything again. PR #25 had been checked with the wrapper only. Maven 3.9.16 reproduces the rejection locally. Every job in `ci.yml` now runs `./mvnw`, and `workflow_guard.py` rejects any other Maven.
 - Maven: 242 unit tests, 19 integration tests, Spotless, Checkstyle, SpotBugs with FindSecBugs and the coverage gate pass.
 - Four deliberate mistakes in the overlay each failed `tls_config.bats`.
 - All 172 Bats tests pass (the Prometheus rule test ran in the pinned image, because `promtool` is not installed on the host), as do shellcheck, actionlint, gitleaks on the changes, the PII, forbidden-file and workflow guards and the Compose budget of both stacks (7,936 and 8,128 MiB).

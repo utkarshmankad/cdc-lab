@@ -44,6 +44,8 @@ PHASE_JOBS: dict[str, tuple[str, int, set[str]]] = {
 }
 OPTIONAL_JOBS = {"nightly-experiments", "nightly-tls-smoke"}
 # The only job that fills and saves the Maven cache (section 4.4).
+# The runner's own Maven rejects artifacts that the wrapper's Maven cached and downloads them again.
+RUNNER_MAVEN_RE = re.compile(r"(?:^|[\s;&|(])mvn\s", re.M)
 CACHE_WRITER = "phase-04-format"
 CACHE_KEY_FILES = "${{ env.MAVEN_CACHE_KEY_FILES }}"
 # Elevated permissions allowed per job (section 5.3); everything else must be read/none.
@@ -136,6 +138,8 @@ def check_maven_cache(path: str, jobs: dict) -> list[str]:
     """A saved cache never changes, so a job that saves an incomplete one spoils it for all others."""
     errors: list[str] = []
     for job_id, job in jobs.items():
+        if any(RUNNER_MAVEN_RE.search(script) for _, script in iter_runs(job)):
+            errors.append(f"{path}:{job_id}: use ./mvnw, the runner's mvn cannot use the cache (section 4.4)")
         for step in job.get("steps") or []:
             options = step.get("with") or {}
             if options.get("cache") != "maven":
