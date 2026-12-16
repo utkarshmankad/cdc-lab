@@ -140,6 +140,19 @@ guard_copy() { # sed expression applied to a copy of ci.yml
   [[ "$output" == *"must run on schedule and workflow_dispatch only"* ]]
 }
 
+@test "workflow-guard lets only Phase 4 save the Maven cache" {
+  run guard_copy '/cache-read-only: true/d'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"phase-05-build: only phase-04-format may save the Maven cache"* ]]
+  [[ "$output" != *"phase-04-format: only"* ]]
+}
+
+@test "workflow-guard rejects a job with its own Maven cache key" {
+  run guard_copy '/cache-dependency-path:/d'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"phase-13-coverage: the Maven cache key must come from"* ]]
+}
+
 @test "workflow-guard rejects pull_request_target" {
   run guard_copy 's#^  pull_request:$#  pull_request_target:#'
   [ "$status" -eq 1 ]

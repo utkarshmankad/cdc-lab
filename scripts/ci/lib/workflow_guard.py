@@ -43,6 +43,9 @@ PHASE_JOBS: dict[str, tuple[str, int, set[str]]] = {
     "phase-16-ci-gate": ("Phase 16 / CI gate", 5, set()),
 }
 OPTIONAL_JOBS = {"nightly-experiments"}
+# The only job that fills and saves the Maven cache (section 4.4).
+CACHE_WRITER = "phase-04-format"
+CACHE_KEY_FILES = "${{ env.MAVEN_CACHE_KEY_FILES }}"
 # Elevated permissions allowed per job (section 5.3); everything else must be read/none.
 ELEVATED: dict[str, dict[str, str]] = {
     "phase-02-pr-hygiene": {"pull-requests": "read"},
@@ -128,9 +131,25 @@ def check_generic(path: str, doc: dict) -> list[str]:
     return errors
 
 
-def check_ci_structure(path: str, doc: dict) -> list[str]:
+def check_maven_cache(path: str, jobs: dict) -> list[str]:
+    """A saved cache never changes, so a job that saves an incomplete one spoils it for all others."""
     errors: list[str] = []
+    for job_id, job in jobs.items():
+        for step in job.get("steps") or []:
+            options = step.get("with") or {}
+            if options.get("cache") != "maven":
+                continue
+            where = f"{path}:{job_id}"
+            if options.get("cache-dependency-path") != CACHE_KEY_FILES:
+                errors.append(f"{where}: the Maven cache key must come from {CACHE_KEY_FILES} (section 4.4)")
+            if job_id != CACHE_WRITER and options.get("cache-read-only") is not True:
+                errors.append(f"{where}: only {CACHE_WRITER} may save the Maven cache (section 4.4)")
+    return errors
+
+
+def check_ci_structure(path: str, doc: dict) -> list[str]:
     jobs = doc.get("jobs") or {}
+    errors = check_maven_cache(path, jobs)
     unknown = set(jobs) - set(PHASE_JOBS) - OPTIONAL_JOBS
     if unknown:
         errors.append(f"{path}: unexpected job(s) {sorted(unknown)}; ci.yml holds exactly the 16 phase jobs (section 4.3)")

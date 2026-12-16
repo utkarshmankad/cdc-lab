@@ -706,3 +706,21 @@ Automate failure experiment 3: add a column to the source, the stream and the la
 **Verification on GitHub runners** ([run 49743190825](https://github.com/utkarshmankad/cdc-lab/actions/runs/49743190825)): three rounds of all five experiments passed, 15 of 15, as did all applicable phases and the CI gate. In the three schema evolution rounds the column was visible after 4.5–6.0 s and `schema-evolve` took 2.0–2.3 s. The load restarted once, in the third connector outage, which the experiment allows.
 
 **PR:** [PR #24](https://github.com/utkarshmankad/cdc-lab/pull/24).
+
+## 2026-12-16 — Complete Maven cache for CI
+
+Maven Central answered HTTP 429 again and failed Phases 6 and 7 of PR #24, whose code was not involved. The owner asked for a fix of the cache.
+
+| File | Change and reason |
+|---|---|
+| `scripts/ci/warm-maven-cache.sh` | New. Download everything the Maven jobs need, once for each state of the POMs. |
+| `.github/workflows/ci.yml` | Phase 4 fills and saves the cache; every other Maven job only reads it. All jobs use the same key files. Remove the copy of the Maven repository that Phase 7 handed to Phase 13, which the cache replaces. |
+| `scripts/ci/lib/workflow_guard.py`, `scripts/ci/tests/repo_guards.bats` | Reject a job other than Phase 4 that saves the cache, and a job with another cache key. |
+| `.github/ci-cd-rules.md` | New section 4.4 with the rules of the cache. |
+| `CHANGELOG.md` | This inventory. |
+
+**Tentative RCA** (High confidence). A saved cache never changes. Phase 4 finished first and saved what Spotless and Checkstyle need, 38 MiB. Every later job restored that, downloaded the rest of about 570 MiB from Maven Central again, and could not save it.
+
+**Verification:** the script filled an empty repository with 572 MiB in 117 s. With that repository, every Maven command of `ci.yml` passed in offline mode, including the integration and contract tests and the coverage gate. A first version without the `test-compile` step failed this test, because `go-offline` resolves some versions differently. The workflow guard with its new tests, actionlint and shellcheck pass.
+
+**PR:** [PR #25](https://github.com/utkarshmankad/cdc-lab/pull/25).
