@@ -42,7 +42,10 @@ PHASE_JOBS: dict[str, tuple[str, int, set[str]]] = {
     "phase-15-performance": ("Phase 15 / Performance test", 20, {"phase-01-detect", "phase-14-smoke"}),
     "phase-16-ci-gate": ("Phase 16 / CI gate", 5, set()),
 }
-OPTIONAL_JOBS = {"nightly-experiments", "nightly-tls-smoke"}
+NIGHTLY_JOBS = {"nightly-experiments", "nightly-tls-smoke"}
+# Section 6: the only job that opens the ci-nightly-failure issue, after every other job of a scheduled run.
+ISSUE_JOB = "nightly-failure-issue"
+OPTIONAL_JOBS = NIGHTLY_JOBS | {ISSUE_JOB}
 # The only job that fills and saves the Maven cache (section 4.4).
 # The runner's own Maven rejects artifacts that the wrapper's Maven cached and downloads them again.
 RUNNER_MAVEN_RE = re.compile(r"(?:^|[\s;&|(])mvn\s", re.M)
@@ -53,8 +56,7 @@ ELEVATED: dict[str, dict[str, str]] = {
     "phase-02-pr-hygiene": {"pull-requests": "read"},
     "phase-10-codeql": {"security-events": "write", "actions": "read"},
     "phase-11-dependencies": {"pull-requests": "read"},
-    "nightly-experiments": {"issues": "write"},
-    "nightly-tls-smoke": {"issues": "write"},
+    ISSUE_JOB: {"issues": "write"},
 }
 
 
@@ -187,11 +189,38 @@ def check_ci_structure(path: str, doc: dict) -> list[str]:
                 errors.append(f"{where}: if: must read needs.phase-01-detect.outputs.run_{number}")
             if "always()" in condition:
                 errors.append(f"{where}: always() is only allowed on phase 16")
-    for job_id in sorted(OPTIONAL_JOBS & set(jobs)):
-        nightly = jobs[job_id]
-        events = set(re.findall(r"github\.event_name == '(\w+)'", str(nightly.get("if", ""))))
+    for job_id in sorted(NIGHTLY_JOBS & set(jobs)):
+        events = set(re.findall(r"github\.event_name == '(\w+)'", str(jobs[job_id].get("if", ""))))
         if events != {"schedule", "workflow_dispatch"}:
             errors.append(f"{path}:{job_id}: must run on schedule and workflow_dispatch only (section 6)")
+    errors.extend(check_issue_job(path, jobs))
+    return errors
+
+
+def check_issue_job(path: str, jobs: dict) -> list[str]:
+    """Section 6: a scheduled run that fails anywhere opens exactly one ci-nightly-failure issue."""
+    where = f"{path}:{ISSUE_JOB}"
+    job = jobs.get(ISSUE_JOB)
+    if job is None:
+        return [f"{where}: missing; a failed nightly run must open a ci-nightly-failure issue (section 6)"]
+    errors: list[str] = []
+    job_needs = job.get("needs") or []
+    job_needs = {job_needs} if isinstance(job_needs, str) else set(job_needs)
+    if job_needs != set(jobs) - {ISSUE_JOB}:
+        errors.append(f"{where}: needs must list every other job of ci.yml (section 6)")
+    condition = str(job.get("if", ""))
+    events = set(re.findall(r"github\.event_name == '(\w+)'", condition))
+    if events != {"schedule"}:
+        errors.append(f"{where}: must run on schedule only (section 6)")
+    if "always()" not in condition or "contains(needs.*.result, 'failure')" not in condition:
+        errors.append(f"{where}: if: must be always() and check contains(needs.*.result, 'failure') (section 6)")
+    if (job.get("permissions") or {}).get("issues") != "write":
+        errors.append(f"{where}: needs permission 'issues: write' (section 6)")
+    for other_id, other in jobs.items():
+        if other_id == ISSUE_JOB:
+            continue
+        if any("gh issue create" in script for _, script in iter_runs(other)):
+            errors.append(f"{path}:{other_id}: only {ISSUE_JOB} may open issues (section 6)")
     return errors
 
 
