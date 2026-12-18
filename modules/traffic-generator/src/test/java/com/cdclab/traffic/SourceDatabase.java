@@ -4,6 +4,7 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
+import java.time.Duration;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.utility.MountableFile;
@@ -29,7 +30,11 @@ final class SourceDatabase implements AutoCloseable {
                   Path.of("../../infra/postgres-source").toAbsolutePath().normalize()),
               "/docker-entrypoint-initdb.d/")
           .withExposedPorts(5432)
-          .waitingFor(Wait.forListeningPort());
+          .waitingFor(
+              // The image restarts PostgreSQL after its init scripts; the port opens before the
+              // final server accepts connections ("the database system is starting up").
+              Wait.forLogMessage(".*database system is ready to accept connections.*", 2)
+                  .withStartupTimeout(Duration.ofMinutes(2)));
 
   SourceDatabase() {
     postgres.start();

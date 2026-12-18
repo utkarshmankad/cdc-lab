@@ -770,3 +770,32 @@ Encrypt and authenticate the links between the infrastructure services with an o
 **Verification on GitHub runners** ([run 49868887902](https://github.com/utkarshmankad/cdc-lab/actions/runs/49868887902)): `nightly-tls-smoke` passed all 87 checks, with all eight tables 7.9 s after the insert and 4,382 MiB in use.
 
 **PR:** [PR #26](https://github.com/utkarshmankad/cdc-lab/pull/26).
+
+## 2026-12-18 — M17 release verification and `v1.0.0` preparation
+
+Run the README quickstart from a clean clone, fix what it showed, prove the seven acceptance criteria and write the release notes. The tag itself is the owner's action after the merge.
+
+| File | Change and reason |
+|---|---|
+| `docker-compose.yml`, `scripts/ci/tests/lakehouse_config.bats` | Give `minio-bootstrap` 160 MiB instead of 128 MiB (see the RCA below), and fail the build if the limit falls below 160 MiB again. |
+| `modules/traffic-generator/src/test/java/com/cdclab/traffic/SourceDatabase.java`, `modules/control-plane-api/src/test/java/com/cdclab/controlplane/ControlPlaneContractIT.java` | Wait until PostgreSQL has restarted after its init scripts, instead of only until its port opens (see the RCA below). |
+| `README.md` | Correct the quickstart from the clean run: `./mvnw` and Java 21 instead of a system Maven, the real repository URL, a clone below the home folder that Colima shares, `up -d --wait`, a data-flow check for Step 5 in two blocks, no MinIO Console (MinIO publishes no host port) and no host DuckDB, the order of the smoke and TLS sections, why the smoke test answers 409 after a manual registration, and when a nightly failure opens an issue. Add the new documents to the index. |
+| `api.md` | §3.2: the list shows the stored status; the detail request reads Kafka Connect and updates it. |
+| `specs.md`, `architecture.md`, `debugging.md`, `docs/m04-iceberg-lakehouse.md` | Update the memory figures for the new bootstrap limit; add `minio-bootstrap` to the sizing table and the decision to the architecture change log. |
+| `docs/acceptance-v1.0.0.md` | New. The seven acceptance criteria with the runs, tests and measurements that prove them, and the steps before the tag. |
+| `docs/release-notes-v1.0.0.md` | New. What `v1.0.0` contains, its requirements, upgrade notes and known limits. |
+| `plan.md`, `CHANGELOG.md` | Mark M17 done and make the tag an owner step after the merge (the PR gate requires every box of a done milestone to be ticked, and the tag cannot exist before the merge); this inventory. |
+
+**Tentative RCA — `minio-bootstrap`** (High confidence). On a new Colima VM, `docker compose up -d` stopped with `service "minio-bootstrap" didn't complete successfully: exit 137`; `docker inspect` showed `OOMKilled=true`, and the log ended with `Killed mc admin policy attach`. Every service after it stayed in `created`. With a 1 GiB limit and a cold page cache the container peaked at 111–112 MiB: 73 MiB of process memory plus 35 MiB of page cache for the `mc` binary, which is charged to the container. With a warm cache the peak was 76 MiB, which explains why the failure was intermittent (two undiagnosed exits on 2026-12-15). `GOMAXPROCS=2` made no difference, and `GOGC=25` with `GOMEMLIMIT=48MiB` saved 8 MiB, so the memory is live data rather than garbage. At 160 MiB the stack started cleanly from empty volumes twice.
+
+**Tentative RCA — flaky `SchemaEvolveIT`** (High confidence). The first PR run failed in Phase 7 with `PSQL FATAL: the database system is starting up` in `SchemaEvolveIT.waitsForWritersWithoutBlockingThem`, while the manual run on the same commit passed. The PostgreSQL image runs the init scripts on a temporary server and then starts the final one; the test helper waited only for the port, so a connection could arrive while the final server was still starting. The helpers now wait for the second "ready to accept connections" message, as `StorageTier` in the sink tests already did. `ControlPlaneContractIT` had the same wait and was changed too.
+
+**Verification on Colima** (new VM, 6 CPUs, 12 GiB):
+- The README quickstart from a clean clone of `main`: Step 2 built in 79 s; Step 3 failed as described above; with the new limit, steps 3–5 passed, Kafka UI answered, and `connector-outage.sh` passed on the same stack (alerts after 82, 232 and 367 s, all resolved 318 s after the resume, 23,694 offsets in Bronze, Silver equal to the source, at most 4,949 MiB). Grafana showed all three alerts firing and resolving in **Active Firing & Pending Alerts**.
+- A clean clone of this branch: steps 2–5 ran as written, the code blocks taken from the README file itself; 22 healthy services, `minio-bootstrap` exited 0, 3,659 MiB in use. This run showed that the first Silver row after a registration can take longer than 30 s, so Step 5 waits a minute and splits the insert from the count.
+- Maven: 242 unit tests and, with `-Pintegration`, all 19 integration tests pass, including `SchemaEvolveIT` and `ControlPlaneContractIT` with the new wait; Spotless, Checkstyle and SpotBugs with FindSecBugs find nothing. The old wait failed only intermittently, so a passing run does not by itself prove the fix; the cause is shown by the error message and the image's restart.
+- All 174 Bats tests pass, the Prometheus rule test in the pinned image; the Compose budget (7,968 and 8,160 MiB), the PII and forbidden-file guards and gitleaks on the staged changes pass. The new limit test fails at 128 MiB.
+
+**Verification on GitHub runners** ([run 50246360508](https://github.com/utkarshmankad/cdc-lab/actions/runs/50246360508), started manually with three experiment rounds on `b800bd7`): all 16 phases passed. Phase 14 verified all eight tables 7.70 s after the insert; Phase 15 measured a baseline p95 freshness of 4.465 s and an API p95 of 31 ms, with all 36,853 rows equal; the five experiments passed three times in a row; the TLS smoke test passed all 87 checks.
+
+**PR:** [PR #27](https://github.com/utkarshmankad/cdc-lab/pull/27).

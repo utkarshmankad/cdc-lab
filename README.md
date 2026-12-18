@@ -124,12 +124,15 @@ Read the source until its status is `RUNNING`. Only this detail request asks Kaf
 SOURCE_ID=$(curl -s http://localhost:8080/api/v1/sources -H "Authorization: Bearer $TOKEN" | jq -r '.items[0].sourceId')
 curl -s http://localhost:8080/api/v1/sources/$SOURCE_ID -H "Authorization: Bearer $TOKEN" | jq -r .status
 ```
-Insert a synthetic product, wait about 30 seconds, and count the rows the sink has written to Silver:
+Insert a synthetic product:
 ```bash
 docker exec -i postgres-source sh -c 'PGPASSWORD="$CDC_TRAFFIC_GEN_PASSWORD" psql -X -h 127.0.0.1 -U traffic_gen_user -d retail' <<'SQL'
 INSERT INTO products (product_id, sku, name, price_cents)
 VALUES (gen_random_uuid(), 'demo-' || gen_random_uuid(), 'Demo product', 999);
 SQL
+```
+Wait about a minute, then count the rows the sink has written to Silver. The first change after registration takes longest, because Kafka creates the topics with it and the sink then subscribes to them; repeat the query if `products` is still 0.
+```bash
 curl -s http://localhost:9090/api/v1/query \
   --data-urlencode 'query=sum by (table) (cdc_sink_silver_apply_total{outcome="upserted"})' \
   | jq -r '.data.result[] | "\(.metric.table) \(.value[1])"'

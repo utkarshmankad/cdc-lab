@@ -476,13 +476,15 @@ M04 and M07 depend only on M03, so they may proceed in parallel. M10 needs both 
 - **Verification:** `smoke-tls.sh` passed on Colima and in the job `nightly-tls-smoke` on a GitHub runner ([run 49868887902](https://github.com/utkarshmankad/cdc-lab/actions/runs/49868887902), started manually), with all 87 checks: the full Phase 14 smoke test on the encrypted stack, TLS 1.3 on every endpoint, and refusal of plain connections, TLS 1.2, wrong or missing certificates, a wrong password and forbidden Kafka access. MinIO cannot refuse TLS 1.2. The Phase 15 load passed every threshold on the TLS stack on Colima. All services in all profiles add up to 8,128 of 8,192 MiB. 242 unit and 19 integration tests and the coverage gate pass.
 
 ### M17 — Documentation pass and `v1.0.0`
-- **Status:** PENDING
+- **Status:** DONE (PR #27). The tag (M17.4) follows as the owner's action after the merge.
 - **Depends on:** M16
 - **Branch:** `feat/m17-release-v1`
 - **Sub-milestones:**
-  - [ ] M17.1 — README quickstart run from a clean clone on Colima; every command verified.
-  - [ ] M17.2 — [specs.md §6](specs.md) acceptance criteria checklist, with links to the CI runs and experiment results that prove each one.
-  - [ ] M17.3 — `CHANGELOG.md` and release notes.
-  - [ ] M17.4 — Tag `v1.0.0` (owner action), blocked while any `ci-nightly-failure` issue is open ([branching.md §5](branching.md)).
+  - [x] M17.1 — README quickstart run from a clean clone on Colima; every command verified.
+  - [x] M17.2 — [specs.md §6](specs.md) acceptance criteria checklist, with links to the CI runs and experiment results that prove each one: [docs/acceptance-v1.0.0.md](docs/acceptance-v1.0.0.md).
+  - [x] M17.3 — `CHANGELOG.md` and release notes: [docs/release-notes-v1.0.0.md](docs/release-notes-v1.0.0.md).
+  - M17.4 — Tag `v1.0.0`: owner action on the merge commit, after this PR is merged and therefore outside it; blocked while any `ci-nightly-failure` issue is open ([branching.md §5](branching.md)). The steps are in [docs/acceptance-v1.0.0.md](docs/acceptance-v1.0.0.md#before-the-tag). (It was a checkbox until PR #27; the PR gate requires every box of a DONE milestone to be ticked, and the tag cannot exist before the merge.)
 - **Done when:**
-  - [ ] All 7 acceptance criteria are proven and `v1.0.0` is tagged.
+  - [x] All 7 acceptance criteria are proven; `v1.0.0` is then tagged by the owner (M17.4).
+- **PR:** [PR #27](https://github.com/utkarshmankad/cdc-lab/pull/27)
+- **Verification:** The README quickstart ran from a clean clone on a new Colima VM: it stopped at Step 3 until `minio-bootstrap`, OOM-killed at 128 MiB on a cold page cache, got 160 MiB; then steps 1–5 passed as written, and the connector-outage experiment passed on the same stack with all three alerts visible in Grafana. The evidence run ([run 50246360508](https://github.com/utkarshmankad/cdc-lab/actions/runs/50246360508), started manually) passed all 16 phases, the TLS smoke test and the five experiments three times in a row. A flaky start-up wait in two integration-test helpers was fixed. All 7 acceptance criteria are proven in [docs/acceptance-v1.0.0.md](docs/acceptance-v1.0.0.md).
