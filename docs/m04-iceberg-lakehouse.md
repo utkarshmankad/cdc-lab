@@ -6,7 +6,7 @@ M04 adds the lakehouse storage tier and the `cdc-sink` module's lakehouse bootst
 |---|---|---:|---|
 | `postgres-control-plane` | `postgres:16-alpine` 16.16, pinned by digest | 256 MiB | `shared_buffers=64MB`, `work_mem=4MB`, `max_connections=50` |
 | `minio` | `cgr.dev/chainguard/minio`, pinned by digest | 256 MiB | single node, volume `/data`, `GOMEMLIMIT=192MiB` |
-| `minio-bootstrap` (one-shot) | `cgr.dev/chainguard/minio-client`, pinned by digest | 128 MiB | `GOMEMLIMIT=96MiB`; exits after provisioning |
+| `minio-bootstrap` (one-shot) | `cgr.dev/chainguard/minio-client`, pinned by digest | 160 MiB (128 MiB until M17) | `GOMEMLIMIT=96MiB`; exits after provisioning |
 | `iceberg-rest` | `cdc-lab/iceberg-rest:${CDC_IMAGE_TAG}`, built from [`infra/iceberg-rest/Dockerfile`](../infra/iceberg-rest/Dockerfile) | 256 MiB | `-Xms96m -Xmx160m -XX:MaxMetaspaceSize=64m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC` |
 
 The configured total is now 5,248 MiB across 15 services, inside the 8,192 MiB ceiling.

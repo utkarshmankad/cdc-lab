@@ -61,6 +61,17 @@ sys.exit(1 if problems else 0)' "$TRIVY_IGNORE"
   [[ "$(service_image iceberg-rest)" == 'cdc-lab/iceberg-rest:${CDC_IMAGE_TAG:-local}' ]]
 }
 
+@test "minio-bootstrap has room for mc on a cold page cache" {
+  # mc peaked at 112 MiB on a cold cache (73 MiB process memory, 35 MiB of its binary) and was
+  # OOM-killed at 128 MiB on fresh stacks (architecture.md section 8, M17).
+  run python3 -I -c '
+import sys, yaml
+limit = yaml.safe_load(open(sys.argv[1]))["services"]["minio-bootstrap"]["mem_limit"]
+print(limit)
+sys.exit(0 if limit.endswith("m") and int(limit[:-1]) >= 160 else 1)' "$COMPOSE"
+  [ "$status" -eq 0 ]
+}
+
 @test "iceberg-rest uses its least-privilege catalog role and object-store account" {
   [ "$(service_env iceberg-rest CATALOG_JDBC_USER)" = "iceberg_catalog_user" ]
   [ "$(service_env iceberg-rest CATALOG_S3_ACCESS__KEY__ID)" = "iceberg_rest_catalog" ]

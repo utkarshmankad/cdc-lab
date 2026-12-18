@@ -211,7 +211,7 @@ Never reset offsets, drop the slot, or delete files in MinIO. Kafka holds every 
    ```bash
    docker compose -f docker-compose.yml -f ~/sink-drain.yml up -d --no-deps cdc-sink
    ```
-   With `kafka-ui` stopped, all limits together are 7,808 MiB, below the 8,192 MiB ceiling. **Do not start `kafka-ui` while this setting is active:** together they exceed the ceiling.
+   With `kafka-ui` stopped, all limits together are 7,968 MiB, below the 8,192 MiB ceiling. **Do not start `kafka-ui` while this setting is active:** together they exceed the ceiling.
 4. Be patient. Lag stays flat while the index is built (2.5 minutes in incident #16), then falls quickly.
 5. Once lag is 0 and "Iceberg Files per Table" has dropped, recreate the sink with the committed settings: `docker compose up -d cdc-sink`. Versions from before Decision D17 do not compact; with those, keep the override, or the next start enters the loop again.
 

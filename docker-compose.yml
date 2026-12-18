@@ -443,8 +443,9 @@ services:
   minio-bootstrap:
     image: cgr.dev/chainguard/minio-client@sha256:f48b84840a72e5adb4b3ef050b6c6401a2cb8575af3e69bff6aac388a8e658c4
     container_name: minio-bootstrap
-    # mc (Go) was OOM-killed at 64 MiB during `admin user add`; 96 MiB passed, 128 MiB leaves margin.
-    mem_limit: 128m
+    # mc (Go) needs about 112 MiB on a cold page cache: 73 MiB of its own memory plus 35 MiB of the
+    # mc binary, which counts against the container. 128 MiB was OOM-killed on fresh stacks.
+    mem_limit: 160m
     networks: [cdc-net]
     restart: "no"
     depends_on:

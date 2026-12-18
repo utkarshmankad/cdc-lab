@@ -17,6 +17,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -57,7 +58,11 @@ class ControlPlaneContractIT {
               MountableFile.forHostPath(ROOT.resolve("infra/postgres-control-plane")),
               "/docker-entrypoint-initdb.d/")
           .withExposedPorts(5432)
-          .waitingFor(Wait.forListeningPort());
+          .waitingFor(
+              // The image restarts PostgreSQL after its init scripts; the port opens before the
+              // final server accepts connections ("the database system is starting up").
+              Wait.forLogMessage(".*database system is ready to accept connections.*", 2)
+                  .withStartupTimeout(Duration.ofMinutes(2)));
 
   @Container
   static final GenericContainer<?> AUTH =
@@ -88,7 +93,11 @@ class ControlPlaneContractIT {
               MountableFile.forHostPath(ROOT.resolve("infra/postgres-source")),
               "/docker-entrypoint-initdb.d/")
           .withExposedPorts(5432)
-          .waitingFor(Wait.forListeningPort());
+          .waitingFor(
+              // The image restarts PostgreSQL after its init scripts; the port opens before the
+              // final server accepts connections ("the database system is starting up").
+              Wait.forLogMessage(".*database system is ready to accept connections.*", 2)
+                  .withStartupTimeout(Duration.ofMinutes(2)));
 
   @Container
   static final org.testcontainers.kafka.ConfluentKafkaContainer KAFKA =

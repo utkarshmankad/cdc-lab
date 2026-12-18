@@ -216,10 +216,11 @@ The Prometheus JMX exporter runs as an in-process `-javaagent` (no extra contain
 | `grafana` | 256 MiB | Provisioned dashboards, SQLite state |
 | `postgres-exporter`, `kafka-exporter` (each) | 96 MiB | Native Go binaries |
 | `traffic-generator` (profile `load`) | 128 MiB | `-Xms48m -Xmx80m -XX:MaxMetaspaceSize=32m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC` |
+| `minio-bootstrap` (one-shot) | 160 MiB | `GOMEMLIMIT=96MiB`. `mc` needs about 112 MiB on a cold page cache, 35 MiB of it the binary itself (M17) |
 | `kafka-ui` (profile `ui`) | 512 MiB | `-Xms96m -Xmx192m -XX:MaxMetaspaceSize=128m -XX:MaxDirectMemorySize=64m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC` |
 | **Total Ceiling (22 core + `traffic-generator` and `kafka-ui` on-demand)** | **7,808 MiB** (7,168 MiB core) | **384 MiB headroom under 8,192 MiB limit** with the `load` and `ui` profiles active |
 
-**TLS stack** (`docker-compose.tls.yml`, [security.md §1.1](security.md)): the limits stay the same. The one-shot `kafka-access` adds 192 MiB while it runs, so all services in all profiles add up to 8,128 MiB including `minio-bootstrap`. Only these settings differ:
+**TLS stack** (`docker-compose.tls.yml`, [security.md §1.1](security.md)): the limits stay the same. The one-shot `kafka-access` adds 192 MiB while it runs, so all services in all profiles add up to 8,160 MiB including the 160 MiB of `minio-bootstrap`. Only these settings differ:
 
 | Service | JVM / Engine Memory Tuning on the TLS stack |
 |---|---|
@@ -500,3 +501,7 @@ The Java workload uses one inventory connection and two concurrent order connect
 - **Limits:** MinIO cannot refuse TLS 1.2. The API, the test issuer, the metrics endpoints and the web interfaces stay HTTP.
 
 **PR:** [PR #26](https://github.com/utkarshmankad/cdc-lab/pull/26).
+
+### 2026-12-18 — M17 release verification
+
+- **`minio-bootstrap` limit raised to 160 MiB:** the README quickstart, run from a clean clone on a new Colima VM, stopped at Step 3: `minio-bootstrap` was OOM-killed (exit 137, `OOMKilled=true`) during `mc admin policy attach`, so Kafka and every later service stayed in `created`. The same exit had been seen twice on 2026-12-15 and was not diagnosed then. Measured on a cold page cache with a 1 GiB limit, the container peaks at 111–112 MiB: 73 MiB of process memory plus 35 MiB of page cache for the `mc` binary, which is charged to the container. A warm cache hides the second part (peak 76 MiB), which is why the failure was intermittent. `GOMAXPROCS=2` changed nothing, and `GOGC=25` with `GOMEMLIMIT=48MiB` saved only 8 MiB, so the memory is live data rather than garbage. With 160 MiB the stack started cleanly. All services in all profiles now add up to 7,968 MiB, or 8,160 MiB with the TLS overlay; the 22 core services keep their 7,168 MiB.
