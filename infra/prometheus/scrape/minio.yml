@@ -1,0 +1,24 @@
+# MinIO on the default stack; minio-tls.yml replaces this file in the TLS stack.
+# MinIO needs a bearer token. minio-bootstrap creates it for the metrics-only account
+# prometheus_metrics and leaves it in the volume mounted over secrets/. Paths here start at
+# the directory of this file.
+scrape_configs:
+  - job_name: minio
+    metrics_path: /minio/v2/metrics/cluster
+    authorization:
+      credentials_file: ../secrets/minio-metrics-token
+    static_configs:
+      - targets: ["minio:9000"]
+    relabel_configs:
+      - target_label: instance
+        replacement: minio
+
+  - job_name: minio-bucket
+    metrics_path: /minio/v2/metrics/bucket
+    authorization:
+      credentials_file: ../secrets/minio-metrics-token
+    static_configs:
+      - targets: ["minio:9000"]
+    relabel_configs:
+      - target_label: instance
+        replacement: minio

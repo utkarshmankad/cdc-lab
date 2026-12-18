@@ -12,7 +12,7 @@ import tarfile
 import tempfile
 import time
 from urllib.error import HTTPError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
@@ -221,21 +221,34 @@ def complete(lines):
     return expected.issubset(lines)
 
 
+def lakehouse_access(services):
+    """Docker options and SQL that open the lakehouse at the addresses the sink uses."""
+    sink = services["cdc-sink"]["environment"]
+    storage = urlsplit(sink["S3_ENDPOINT"])
+    options, trust = (), ""
+    if storage.scheme == "https":  # docker-compose.tls.yml
+        options = ("-v", f"{Path('.pki/ca').resolve()}:/pki:ro")
+        trust = "SET ca_cert_file='/pki/ca.pem'; SET enable_server_cert_verification=true;"
+    return options, f"""
+SET threads=2;
+SET memory_limit='320MiB';
+LOAD avro; LOAD httpfs; LOAD iceberg;
+{trust}
+CREATE SECRET (TYPE s3, KEY_ID 'iceberg_readonly', SECRET getenv('SMOKE_SECRET'),
+               ENDPOINT '{storage.netloc}', URL_STYLE 'path',
+               USE_SSL {str(storage.scheme == "https").lower()}, REGION 'us-east-1');
+ATTACH 'warehouse' AS lake (TYPE iceberg, URI '{sink["ICEBERG_REST_URI"]}', AUTHORIZATION_TYPE 'none');
+"""
+
+
 def prepare_duckdb(services):
     directory = Path("target/smoke").resolve()
     directory.mkdir(parents=True, exist_ok=True)
     command = duckdb_command(directory, services["kafka-1"]["image"])
     docker(*command, data="INSTALL avro; INSTALL httpfs; INSTALL iceberg;", timeout=360)
-    sql = """
-SET threads=2;
-SET memory_limit='320MiB';
-LOAD avro; LOAD httpfs; LOAD iceberg;
-CREATE SECRET (TYPE s3, KEY_ID 'iceberg_readonly', SECRET getenv('SMOKE_SECRET'),
-               ENDPOINT 'minio:9000', URL_STYLE 'path', USE_SSL false, REGION 'us-east-1');
-ATTACH 'warehouse' AS lake (TYPE iceberg, URI 'http://iceberg-rest:8181', AUTHORIZATION_TYPE 'none');
-"""
+    options, sql = lakehouse_access(services)
     env = dict(os.environ, SMOKE_SECRET=services["minio-bootstrap"]["environment"]["MINIO_READONLY_SECRET"])
-    query = ("run", "-e", "SMOKE_SECRET", *command[1:])
+    query = ("run", "-e", "SMOKE_SECRET", *options, *command[1:])
     docker(*query, data=sql + "SELECT 1 FROM lake.retail_silver.products LIMIT 1;", env=env)
     return query, sql, env
 

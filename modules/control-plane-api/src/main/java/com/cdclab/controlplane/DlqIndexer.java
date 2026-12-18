@@ -1,11 +1,13 @@
 package com.cdclab.controlplane;
 
+import com.cdclab.observability.KafkaClientSecurity;
 import com.cdclab.observability.LogSanitizer;
 import jakarta.annotation.PreDestroy;
 import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -19,42 +21,47 @@ import org.springframework.stereotype.Component;
 final class DlqIndexer {
   private final JdbcClient db;
   private final String brokers;
+  private final Map<String, String> security;
   private KafkaConsumer<byte[], byte[]> consumer;
 
   DlqIndexer(
       JdbcClient db,
-      @Value("${cdc.brokers:kafka-1:9092,kafka-2:9092,kafka-3:9092}") String brokers) {
+      @Value("${cdc.brokers:kafka-1:9092,kafka-2:9092,kafka-3:9092}") String brokers,
+      @Value("${KAFKA_SASL_USERNAME:}") String username,
+      @Value("${KAFKA_SASL_PASSWORD:}") String password) {
     this.db = db;
     this.brokers = brokers;
+    this.security = KafkaClientSecurity.clientProperties(username, password);
   }
 
   @org.springframework.scheduling.annotation.Scheduled(fixedDelay = 500)
   synchronized void poll() {
     try {
       if (consumer == null) {
+        Map<String, Object> properties = new HashMap<>(security);
+        properties.putAll(
+            Map.of(
+                "bootstrap.servers",
+                brokers,
+                "group.id",
+                "control-plane-dlq-indexer",
+                "enable.auto.commit",
+                false,
+                "auto.offset.reset",
+                "earliest",
+                "allow.auto.create.topics",
+                false,
+                "max.poll.records",
+                50,
+                "fetch.max.bytes",
+                1048576,
+                "default.api.timeout.ms",
+                10000,
+                "request.timeout.ms",
+                9000));
         consumer =
             new KafkaConsumer<>(
-                Map.of(
-                    "bootstrap.servers",
-                    brokers,
-                    "group.id",
-                    "control-plane-dlq-indexer",
-                    "enable.auto.commit",
-                    false,
-                    "auto.offset.reset",
-                    "earliest",
-                    "allow.auto.create.topics",
-                    false,
-                    "max.poll.records",
-                    50,
-                    "fetch.max.bytes",
-                    1048576,
-                    "default.api.timeout.ms",
-                    10000,
-                    "request.timeout.ms",
-                    9000),
-                new ByteArrayDeserializer(),
-                new ByteArrayDeserializer());
+                properties, new ByteArrayDeserializer(), new ByteArrayDeserializer());
         consumer.subscribe(List.of("cdc.dlq"));
       }
       var batch = consumer.poll(Duration.ofMillis(500));

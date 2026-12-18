@@ -1,0 +1,371 @@
+# TLS overlay for docker-compose.yml (plan.md M16, security.md section 1.1).
+#
+#   scripts/dev/gen-local-pki.sh
+#   export COMPOSE_FILE=docker-compose.yml:docker-compose.tls.yml
+#   docker compose up -d --wait
+#
+# It is an overlay and not a Compose profile: a profile can only add services, and a second set of
+# encrypted services would not fit the memory ceiling. Every limit, JVM bound and HA setting of
+# docker-compose.yml stays as it is unless it is named here. scripts/ci/compose-budget.sh checks the
+# merged result.
+#
+#   Link                                       Protection
+#   ZooKeeper quorum, brokers to ZooKeeper     TLS 1.3, both sides with a cluster certificate
+#   broker to broker, operator (9093)          TLS 1.3, both sides with a cluster certificate
+#   Kafka clients (9092)                       TLS 1.3, SASL/SCRAM-SHA-512, ACLs
+#   Connect REST                               TLS 1.3, both sides with a control or cluster certificate
+#   Schema Registry                            TLS 1.3, both sides with a certificate
+#   PostgreSQL (both)                          TLS 1.3, sslmode=verify-full, SCRAM password
+#   MinIO                                      TLS 1.3, server certificate, S3 account
+#   Iceberg REST                               TLS 1.3, server certificate; changes need the
+#                                              certificate of a service that may write
+#
+# MinIO cannot be told to refuse TLS 1.2; every client of the lab offers 1.3 only.
+# The API, the test issuer, the metrics endpoints and the web interfaces stay HTTP.
+#
+# Certificates come from scripts/dev/gen-local-pki.sh. The password of the PKCS#12 stores protects
+# nothing, because the same keys lie beside them in .pki/ (see there).
+
+# Trust store of every JVM, and the certificate it shows when a server asks for one.
+x-java-tls: &java-tls >-
+  -Djdk.tls.client.protocols=TLSv1.3
+  -Djavax.net.ssl.trustStore=/pki/truststore.p12 -Djavax.net.ssl.trustStoreType=PKCS12
+  -Djavax.net.ssl.trustStorePassword=changeit
+  -Djavax.net.ssl.keyStore=/pki/keystore.p12 -Djavax.net.ssl.keyStoreType=PKCS12
+  -Djavax.net.ssl.keyStorePassword=changeit
+
+x-zookeeper-tls: &zookeeper-tls
+  CDC_TLS_DIR: /pki
+  # Netty and the TLS buffers do not fit the 192 MiB beside G1, which needs 44 MiB for this small
+  # heap. With these settings a node peaks near 120 MiB (architecture.md section 7, M16).
+  KAFKA_HEAP_OPTS: "-Xms64m -Xmx96m"
+  KAFKA_JVM_PERFORMANCE_OPTS: "-XX:MaxMetaspaceSize=32m -XX:MaxDirectMemorySize=24m -XX:+ExitOnOutOfMemoryError -XX:+UseSerialGC"
+  MALLOC_ARENA_MAX: "2"
+  # 0 turns the unencrypted client port off.
+  ZOOKEEPER_CLIENT_PORT: "0"
+  ZOOKEEPER_SECURE_CLIENT_PORT: "2281"
+  ZOOKEEPER_SERVER_CNXN_FACTORY: "org.apache.zookeeper.server.NettyServerCnxnFactory"
+  ZOOKEEPER_AUTH_PROVIDER_X509: "org.apache.zookeeper.server.auth.X509AuthenticationProvider"
+  ZOOKEEPER_SSL_CLIENT_AUTH: "need"
+  ZOOKEEPER_SSL_ENABLED_PROTOCOLS: "TLSv1.3"
+  ZOOKEEPER_SSL_CIPHER_SUITES: "TLS_AES_256_GCM_SHA384,TLS_AES_128_GCM_SHA256"
+  ZOOKEEPER_SSL_KEYSTORE_LOCATION: "/pki/keystore.p12"
+  ZOOKEEPER_SSL_KEYSTORE_TYPE: "PKCS12"
+  ZOOKEEPER_SSL_KEYSTORE_PASSWORD: "changeit"
+  ZOOKEEPER_SSL_TRUSTSTORE_LOCATION: "/pki/cluster-truststore.p12"
+  ZOOKEEPER_SSL_TRUSTSTORE_TYPE: "PKCS12"
+  ZOOKEEPER_SSL_TRUSTSTORE_PASSWORD: "changeit"
+  ZOOKEEPER_SSL_QUORUM: "true"
+  ZOOKEEPER_SSL_QUORUM_ENABLED_PROTOCOLS: "TLSv1.3"
+  ZOOKEEPER_SSL_QUORUM_CIPHER_SUITES: "TLS_AES_256_GCM_SHA384,TLS_AES_128_GCM_SHA256"
+  ZOOKEEPER_SSL_QUORUM_KEYSTORE_LOCATION: "/pki/keystore.p12"
+  ZOOKEEPER_SSL_QUORUM_KEYSTORE_TYPE: "PKCS12"
+  ZOOKEEPER_SSL_QUORUM_KEYSTORE_PASSWORD: "changeit"
+  ZOOKEEPER_SSL_QUORUM_TRUSTSTORE_LOCATION: "/pki/cluster-truststore.p12"
+  ZOOKEEPER_SSL_QUORUM_TRUSTSTORE_TYPE: "PKCS12"
+  ZOOKEEPER_SSL_QUORUM_TRUSTSTORE_PASSWORD: "changeit"
+
+x-zookeeper-health: &zookeeper-health
+  test: ["CMD", "bash", "/opt/cdc-lab/zk-ready.sh", "2281"]
+
+x-kafka-tls: &kafka-tls
+  CDC_TLS_DIR: /pki
+  # With the 320 MiB heap a broker was killed at 512 MiB under the Phase 15 load
+  # (architecture.md section 7, M16).
+  KAFKA_HEAP_OPTS: "-Xms256m -Xmx256m"
+  MALLOC_ARENA_MAX: "2"
+  KAFKA_ZOOKEEPER_CONNECT: "zookeeper-1:2281,zookeeper-2:2281,zookeeper-3:2281"
+  KAFKA_ZOOKEEPER_SSL_CLIENT_ENABLE: "true"
+  KAFKA_ZOOKEEPER_CLIENT_CNXN_SOCKET: "org.apache.zookeeper.ClientCnxnSocketNetty"
+  KAFKA_ZOOKEEPER_SSL_PROTOCOL: "TLSv1.3"
+  KAFKA_ZOOKEEPER_SSL_ENABLED_PROTOCOLS: "TLSv1.3"
+  KAFKA_ZOOKEEPER_SSL_CIPHER_SUITES: "TLS_AES_256_GCM_SHA384,TLS_AES_128_GCM_SHA256"
+  KAFKA_ZOOKEEPER_SSL_KEYSTORE_LOCATION: "/pki/keystore.p12"
+  KAFKA_ZOOKEEPER_SSL_KEYSTORE_TYPE: "PKCS12"
+  KAFKA_ZOOKEEPER_SSL_KEYSTORE_PASSWORD: "changeit"
+  KAFKA_ZOOKEEPER_SSL_TRUSTSTORE_LOCATION: "/pki/cluster-truststore.p12"
+  KAFKA_ZOOKEEPER_SSL_TRUSTSTORE_TYPE: "PKCS12"
+  KAFKA_ZOOKEEPER_SSL_TRUSTSTORE_PASSWORD: "changeit"
+  KAFKA_LISTENERS: "INTERNAL://0.0.0.0:9093,CLIENT://0.0.0.0:9092"
+  KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "INTERNAL:SSL,CLIENT:SASL_SSL"
+  KAFKA_SSL_ENABLED_PROTOCOLS: "TLSv1.3"
+  KAFKA_SSL_KEYSTORE_LOCATION: "/pki/keystore.p12"
+  KAFKA_SSL_KEYSTORE_TYPE: "PKCS12"
+  KAFKA_SSL_KEYSTORE_PASSWORD: "changeit"
+  KAFKA_SSL_KEY_PASSWORD: "changeit"
+  KAFKA_SSL_TRUSTSTORE_LOCATION: "/pki/cluster-truststore.p12"
+  KAFKA_SSL_TRUSTSTORE_TYPE: "PKCS12"
+  KAFKA_SSL_TRUSTSTORE_PASSWORD: "changeit"
+  KAFKA_LISTENER_NAME_INTERNAL_SSL_CLIENT_AUTH: "required"
+  # CN=kafka-1 becomes User:kafka-1.
+  KAFKA_SSL_PRINCIPAL_MAPPING_RULES: "RULE:^CN=([a-z0-9-]+)$$/$$1/"
+  KAFKA_LISTENER_NAME_CLIENT_SASL_ENABLED_MECHANISMS: "SCRAM-SHA-512"
+  KAFKA_LISTENER_NAME_CLIENT_SCRAM___SHA___512_SASL_JAAS_CONFIG: "org.apache.kafka.common.security.scram.ScramLoginModule required;"
+  # What no ACL allows is denied (infra/tls/kafka-access.sh).
+  KAFKA_AUTHORIZER_CLASS_NAME: "kafka.security.authorizer.AclAuthorizer"
+  # Every denial is logged at INFO.
+  KAFKA_LOG4J_LOGGERS: "kafka.authorizer.logger=INFO"
+  KAFKA_SUPER_USERS: "User:kafka-1;User:kafka-2;User:kafka-3;User:lab-admin"
+
+x-connect-tls: &connect-tls
+  JDK_JAVA_OPTIONS: *java-tls
+  CONNECT_SECURITY_PROTOCOL: "SASL_SSL"
+  CONNECT_SASL_MECHANISM: "SCRAM-SHA-512"
+  CONNECT_SASL_JAAS_CONFIG: &connect-jaas "org.apache.kafka.common.security.scram.ScramLoginModule required username=\"connect\" password=\"${CDC_KAFKA_CONNECT_PASSWORD:?set CDC_KAFKA_CONNECT_PASSWORD in .env (cp .env.example .env)}\";"
+  CONNECT_PRODUCER_SECURITY_PROTOCOL: "SASL_SSL"
+  CONNECT_PRODUCER_SASL_MECHANISM: "SCRAM-SHA-512"
+  CONNECT_PRODUCER_SASL_JAAS_CONFIG: *connect-jaas
+  CONNECT_ADMIN_SECURITY_PROTOCOL: "SASL_SSL"
+  CONNECT_ADMIN_SASL_MECHANISM: "SCRAM-SHA-512"
+  CONNECT_ADMIN_SASL_JAAS_CONFIG: *connect-jaas
+  CONNECT_LISTENERS: "https://0.0.0.0:8083"
+  CONNECT_REST_ADVERTISED_LISTENER: "https"
+  CONNECT_LISTENERS_HTTPS_SSL_CLIENT_AUTH: "required"
+  CONNECT_LISTENERS_HTTPS_SSL_ENABLED_PROTOCOLS: "TLSv1.3"
+  CONNECT_LISTENERS_HTTPS_SSL_KEYSTORE_LOCATION: "/pki/keystore.p12"
+  CONNECT_LISTENERS_HTTPS_SSL_KEYSTORE_TYPE: "PKCS12"
+  CONNECT_LISTENERS_HTTPS_SSL_KEYSTORE_PASSWORD: "changeit"
+  CONNECT_LISTENERS_HTTPS_SSL_KEY_PASSWORD: "changeit"
+  CONNECT_LISTENERS_HTTPS_SSL_TRUSTSTORE_LOCATION: "/pki/control-truststore.p12"
+  CONNECT_LISTENERS_HTTPS_SSL_TRUSTSTORE_TYPE: "PKCS12"
+  CONNECT_LISTENERS_HTTPS_SSL_TRUSTSTORE_PASSWORD: "changeit"
+  # The converter's client takes the certificate only from its own settings.
+  CONNECT_KEY_CONVERTER_SCHEMA_REGISTRY_URL: "https://schema-registry:8081"
+  CONNECT_KEY_CONVERTER_SCHEMA_REGISTRY_SSL_KEYSTORE_LOCATION: "/pki/keystore.p12"
+  CONNECT_KEY_CONVERTER_SCHEMA_REGISTRY_SSL_KEYSTORE_TYPE: "PKCS12"
+  CONNECT_KEY_CONVERTER_SCHEMA_REGISTRY_SSL_KEYSTORE_PASSWORD: "changeit"
+  CONNECT_KEY_CONVERTER_SCHEMA_REGISTRY_SSL_KEY_PASSWORD: "changeit"
+  CONNECT_KEY_CONVERTER_SCHEMA_REGISTRY_SSL_TRUSTSTORE_LOCATION: "/pki/truststore.p12"
+  CONNECT_KEY_CONVERTER_SCHEMA_REGISTRY_SSL_TRUSTSTORE_TYPE: "PKCS12"
+  CONNECT_KEY_CONVERTER_SCHEMA_REGISTRY_SSL_TRUSTSTORE_PASSWORD: "changeit"
+  CONNECT_VALUE_CONVERTER_SCHEMA_REGISTRY_URL: "https://schema-registry:8081"
+  CONNECT_VALUE_CONVERTER_SCHEMA_REGISTRY_SSL_KEYSTORE_LOCATION: "/pki/keystore.p12"
+  CONNECT_VALUE_CONVERTER_SCHEMA_REGISTRY_SSL_KEYSTORE_TYPE: "PKCS12"
+  CONNECT_VALUE_CONVERTER_SCHEMA_REGISTRY_SSL_KEYSTORE_PASSWORD: "changeit"
+  CONNECT_VALUE_CONVERTER_SCHEMA_REGISTRY_SSL_KEY_PASSWORD: "changeit"
+  CONNECT_VALUE_CONVERTER_SCHEMA_REGISTRY_SSL_TRUSTSTORE_LOCATION: "/pki/truststore.p12"
+  CONNECT_VALUE_CONVERTER_SCHEMA_REGISTRY_SSL_TRUSTSTORE_TYPE: "PKCS12"
+  CONNECT_VALUE_CONVERTER_SCHEMA_REGISTRY_SSL_TRUSTSTORE_PASSWORD: "changeit"
+
+x-connect-health: &connect-health
+  test: ["CMD-SHELL", "curl -fsS -o /dev/null --max-time 5 --cacert /pki/ca.pem --cert /pki/tls.crt --key /pki/tls.key --connect-to ::127.0.0.1: https://$$HOSTNAME:8083/health"]
+
+x-kafka-access-done: &kafka-access-done
+  kafka-access: {condition: service_completed_successfully}
+
+services:
+  zookeeper-1:
+    environment: *zookeeper-tls
+    healthcheck: *zookeeper-health
+    volumes: ["./.pki/zookeeper-1:/pki:ro"]
+  zookeeper-2:
+    environment: *zookeeper-tls
+    healthcheck: *zookeeper-health
+    volumes: ["./.pki/zookeeper-2:/pki:ro"]
+  zookeeper-3:
+    environment: *zookeeper-tls
+    healthcheck: *zookeeper-health
+    volumes: ["./.pki/zookeeper-3:/pki:ro"]
+
+  kafka-1:
+    environment:
+      <<: *kafka-tls
+      KAFKA_ADVERTISED_LISTENERS: "INTERNAL://kafka-1:9093,CLIENT://kafka-1:9092"
+    volumes: ["./.pki/kafka-1:/pki:ro"]
+  kafka-2:
+    environment:
+      <<: *kafka-tls
+      KAFKA_ADVERTISED_LISTENERS: "INTERNAL://kafka-2:9093,CLIENT://kafka-2:9092"
+    volumes: ["./.pki/kafka-2:/pki:ro"]
+  kafka-3:
+    environment:
+      <<: *kafka-tls
+      KAFKA_ADVERTISED_LISTENERS: "INTERNAL://kafka-3:9093,CLIENT://kafka-3:9092"
+    volumes: ["./.pki/kafka-3:/pki:ro"]
+
+  # One-shot: creates the SCRAM accounts and ACLs of every Kafka client.
+  kafka-access:
+    image: confluentinc/cp-kafka:7.9.11@sha256:f7a89f291c0e151783240d3a87f1469b0cdbffd32a18330d5a0ecd3efb120305
+    container_name: kafka-access
+    mem_limit: 192m
+    networks: [cdc-net]
+    restart: "no"
+    depends_on:
+      kafka-1: {condition: service_healthy}
+      kafka-2: {condition: service_healthy}
+      kafka-3: {condition: service_healthy}
+    entrypoint: ["bash", "/opt/cdc-lab/kafka-access.sh"]
+    environment:
+      JDK_JAVA_OPTIONS: *java-tls
+      CDC_STORE_PASSWORD: "changeit"
+      KAFKA_HEAP_OPTS: "-Xms32m -Xmx64m"
+      KAFKA_JVM_PERFORMANCE_OPTS: "-XX:MaxMetaspaceSize=64m -XX:+ExitOnOutOfMemoryError -XX:+UseSerialGC -XX:TieredStopAtLevel=1"
+      CDC_KAFKA_CONNECT_PASSWORD: "${CDC_KAFKA_CONNECT_PASSWORD:?set CDC_KAFKA_CONNECT_PASSWORD in .env (cp .env.example .env)}"
+      CDC_KAFKA_REGISTRY_PASSWORD: "${CDC_KAFKA_REGISTRY_PASSWORD:?set CDC_KAFKA_REGISTRY_PASSWORD in .env (cp .env.example .env)}"
+      CDC_KAFKA_SINK_PASSWORD: "${CDC_KAFKA_SINK_PASSWORD:?set CDC_KAFKA_SINK_PASSWORD in .env (cp .env.example .env)}"
+      CDC_KAFKA_CONTROL_PLANE_PASSWORD: "${CDC_KAFKA_CONTROL_PLANE_PASSWORD:?set CDC_KAFKA_CONTROL_PLANE_PASSWORD in .env (cp .env.example .env)}"
+      CDC_KAFKA_EXPORTER_PASSWORD: "${CDC_KAFKA_EXPORTER_PASSWORD:?set CDC_KAFKA_EXPORTER_PASSWORD in .env (cp .env.example .env)}"
+      CDC_KAFKA_UI_PASSWORD: "${CDC_KAFKA_UI_PASSWORD:?set CDC_KAFKA_UI_PASSWORD in .env (cp .env.example .env)}"
+    volumes:
+      - ./infra/tls/kafka-access.sh:/opt/cdc-lab/kafka-access.sh:ro
+      - ./.pki/lab-admin:/pki:ro
+
+  schema-registry:
+    depends_on: *kafka-access-done
+    environment:
+      JDK_JAVA_OPTIONS: *java-tls
+      MALLOC_ARENA_MAX: "2"
+      SCHEMA_REGISTRY_LISTENERS: "https://0.0.0.0:8081"
+      SCHEMA_REGISTRY_INTER_INSTANCE_PROTOCOL: "https"
+      SCHEMA_REGISTRY_SSL_CLIENT_AUTHENTICATION: "REQUIRED"
+      SCHEMA_REGISTRY_SSL_ENABLED_PROTOCOLS: "TLSv1.3"
+      SCHEMA_REGISTRY_SSL_KEYSTORE_LOCATION: "/pki/keystore.p12"
+      SCHEMA_REGISTRY_SSL_KEYSTORE_TYPE: "PKCS12"
+      SCHEMA_REGISTRY_SSL_KEYSTORE_PASSWORD: "changeit"
+      SCHEMA_REGISTRY_SSL_KEY_PASSWORD: "changeit"
+      SCHEMA_REGISTRY_SSL_TRUSTSTORE_LOCATION: "/pki/truststore.p12"
+      SCHEMA_REGISTRY_SSL_TRUSTSTORE_TYPE: "PKCS12"
+      SCHEMA_REGISTRY_SSL_TRUSTSTORE_PASSWORD: "changeit"
+      SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS: "SASL_SSL://kafka-1:9092,SASL_SSL://kafka-2:9092,SASL_SSL://kafka-3:9092"
+      SCHEMA_REGISTRY_KAFKASTORE_SECURITY_PROTOCOL: "SASL_SSL"
+      SCHEMA_REGISTRY_KAFKASTORE_SASL_MECHANISM: "SCRAM-SHA-512"
+      SCHEMA_REGISTRY_KAFKASTORE_SASL_JAAS_CONFIG: "org.apache.kafka.common.security.scram.ScramLoginModule required username=\"schema-registry\" password=\"${CDC_KAFKA_REGISTRY_PASSWORD:?set CDC_KAFKA_REGISTRY_PASSWORD in .env (cp .env.example .env)}\";"
+    volumes: ["./.pki/schema-registry:/pki:ro"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "--cacert", "/pki/ca.pem", "--cert", "/pki/tls.crt", "--key", "/pki/tls.key", "https://schema-registry:8081/subjects"]
+
+  connect-1:
+    environment: *connect-tls
+    healthcheck: *connect-health
+    volumes: ["./.pki/connect-1:/pki:ro"]
+  connect-2:
+    environment: *connect-tls
+    healthcheck: *connect-health
+    volumes: ["./.pki/connect-2:/pki:ro"]
+  connect-3:
+    environment: *connect-tls
+    healthcheck: *connect-health
+    volumes: ["./.pki/connect-3:/pki:ro"]
+
+  postgres-source:
+    entrypoint: ["bash", "/opt/cdc-lab/postgres-entrypoint.sh"]
+    volumes:
+      - ./infra/tls/postgres-entrypoint.sh:/opt/cdc-lab/postgres-entrypoint.sh:ro
+      - ./infra/tls/pg_hba.conf:/opt/cdc-lab/pg_hba.conf:ro
+      - ./.pki/postgres-source:/pki:ro
+  postgres-control-plane:
+    entrypoint: ["bash", "/opt/cdc-lab/postgres-entrypoint.sh"]
+    volumes:
+      - ./infra/tls/postgres-entrypoint.sh:/opt/cdc-lab/postgres-entrypoint.sh:ro
+      - ./infra/tls/pg_hba.conf:/opt/cdc-lab/pg_hba.conf:ro
+      - ./.pki/postgres-control-plane:/pki:ro
+
+  minio:
+    volumes:
+      - ./.pki/minio/tls.crt:/home/nonroot/.minio/certs/public.crt:ro
+      - ./.pki/minio/tls.key:/home/nonroot/.minio/certs/private.key:ro
+    healthcheck:
+      # The image has no TLS client. Its HTTPS server answers a plain request with 400, which shows
+      # that it is up and encrypts; minio-bootstrap then waits until it is ready.
+      test:
+        - CMD
+        - bash
+        - -c
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/9000
+          && printf 'GET /minio/health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3
+          && read -r status <&3 && [[ $$status == *' 400 '* ]]
+  minio-bootstrap:
+    environment:
+      MINIO_ENDPOINT: "https://minio:9000"
+      SSL_CERT_FILE: "/pki/ca.pem"
+    volumes: ["./.pki/ca:/pki:ro"]
+
+  iceberg-rest:
+    environment:
+      JDK_JAVA_OPTIONS: *java-tls
+      REST_SERVER_CLASS: "com.cdclab.catalog.TlsCatalogServer"
+      CATALOG_URI: "jdbc:postgresql://postgres-control-plane:5432/iceberg_catalog?sslmode=verify-full&sslrootcert=/pki/ca.pem"
+      CATALOG_S3_ENDPOINT: "https://minio:9000"
+    volumes: ["./.pki/iceberg-rest:/pki:ro"]
+    healthcheck:
+      # The check stays inside the container. The busybox client cannot name a CA, and the server
+      # answers only to its own name.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "-T", "5", "--no-check-certificate", "https://iceberg-rest:8181/v1/config"]
+
+  cdc-sink:
+    environment:
+      JDK_JAVA_OPTIONS: *java-tls
+      KAFKA_SASL_USERNAME: "cdc-sink"
+      KAFKA_SASL_PASSWORD: "${CDC_KAFKA_SINK_PASSWORD:?set CDC_KAFKA_SINK_PASSWORD in .env (cp .env.example .env)}"
+      SCHEMA_REGISTRY_URL: "https://schema-registry:8081"
+      ICEBERG_REST_URI: "https://iceberg-rest:8181"
+      S3_ENDPOINT: "https://minio:9000"
+    volumes: ["./.pki/cdc-sink:/pki:ro"]
+
+  control-plane-api:
+    depends_on: *kafka-access-done
+    environment:
+      JDK_JAVA_OPTIONS: *java-tls
+      KAFKA_SASL_USERNAME: "control-plane-api"
+      KAFKA_SASL_PASSWORD: "${CDC_KAFKA_CONTROL_PLANE_PASSWORD:?set CDC_KAFKA_CONTROL_PLANE_PASSWORD in .env (cp .env.example .env)}"
+      SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres-control-plane:5432/control_plane?sslmode=verify-full&sslrootcert=/pki/ca.pem"
+      CDC_SOURCE_URL: "jdbc:postgresql://postgres-source:5432/retail?sslmode=verify-full&sslrootcert=/pki/ca.pem"
+      CDC_REGISTRY: "https://schema-registry:8081"
+      CDC_WORKERS: "https://connect-1:8083,https://connect-2:8083,https://connect-3:8083"
+      # Path on the Connect workers: the connector verifies the source database with it.
+      CDC_CONNECTOR_SOURCE_ROOT_CERT: "/pki/ca.pem"
+    volumes: ["./.pki/control-plane-api:/pki:ro"]
+
+  postgres-exporter:
+    environment:
+      DATA_SOURCE_URI: "postgres-source:5432/retail?sslmode=verify-full&sslrootcert=/pki/ca.pem"
+    volumes: ["./.pki/ca:/pki:ro"]
+
+  kafka-exporter:
+    depends_on: *kafka-access-done
+    environment:
+      # Not as an argument, which every process list would show.
+      SASL_USER_PASSWORD: "${CDC_KAFKA_EXPORTER_PASSWORD:?set CDC_KAFKA_EXPORTER_PASSWORD in .env (cp .env.example .env)}"
+    command:
+      - --kafka.server=kafka-1:9092
+      - --kafka.server=kafka-2:9092
+      - --kafka.server=kafka-3:9092
+      - --kafka.version=3.9.0
+      - --topic.exclude=^__
+      - --tls.enabled
+      - --tls.ca-file=/pki/ca.pem
+      - --sasl.enabled
+      - --sasl.mechanism=scram-sha512
+      - --sasl.username=kafka-exporter
+    volumes: ["./.pki/ca:/pki:ro"]
+
+  prometheus:
+    volumes:
+      - ./infra/prometheus/scrape/minio-tls.yml:/etc/prometheus/scrape/minio.yml:ro
+      - ./.pki/ca:/pki:ro
+
+  traffic-generator:
+    environment:
+      JDK_JAVA_OPTIONS: *java-tls
+      CDC_SOURCE_URL: "jdbc:postgresql://postgres-source:5432/retail?connectTimeout=5&socketTimeout=10&sslmode=verify-full&sslrootcert=/pki/ca.pem"
+      ICEBERG_REST_URI: "https://iceberg-rest:8181"
+      SCHEMA_REGISTRY_URL: "https://schema-registry:8081"
+    volumes: ["./.pki/traffic-generator:/pki:ro"]
+
+  kafka-ui:
+    depends_on: *kafka-access-done
+    environment:
+      JDK_JAVA_OPTIONS: *java-tls
+      KAFKA_CLUSTERS_0_PROPERTIES_SECURITY_PROTOCOL: "SASL_SSL"
+      KAFKA_CLUSTERS_0_PROPERTIES_SASL_MECHANISM: "SCRAM-SHA-512"
+      KAFKA_CLUSTERS_0_PROPERTIES_SASL_JAAS_CONFIG: "org.apache.kafka.common.security.scram.ScramLoginModule required username=\"kafka-ui\" password=\"${CDC_KAFKA_UI_PASSWORD:?set CDC_KAFKA_UI_PASSWORD in .env (cp .env.example .env)}\";"
+      KAFKA_CLUSTERS_0_SSL_TRUSTSTORELOCATION: "/pki/truststore.p12"
+      KAFKA_CLUSTERS_0_SSL_TRUSTSTOREPASSWORD: "changeit"
+      KAFKA_CLUSTERS_0_SCHEMAREGISTRY: "https://schema-registry:8081"
+      KAFKA_CLUSTERS_0_SCHEMAREGISTRYSSL_KEYSTORELOCATION: "/pki/keystore.p12"
+      KAFKA_CLUSTERS_0_SCHEMAREGISTRYSSL_KEYSTOREPASSWORD: "changeit"
+      KAFKA_CLUSTERS_0_KAFKACONNECT_0_ADDRESS: "https://connect-1:8083,https://connect-2:8083,https://connect-3:8083"
+      KAFKA_CLUSTERS_0_KAFKACONNECT_0_KEYSTORELOCATION: "/pki/keystore.p12"
+      KAFKA_CLUSTERS_0_KAFKACONNECT_0_KEYSTOREPASSWORD: "changeit"
+    volumes: ["./.pki/kafka-ui:/pki:ro"]

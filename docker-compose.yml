@@ -615,6 +615,7 @@ services:
     volumes:
       - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./infra/prometheus/cdc.rules.yml:/etc/prometheus/cdc.rules.yml:ro
+      - ./infra/prometheus/scrape/minio.yml:/etc/prometheus/scrape/minio.yml:ro
       - prometheus-secrets:/etc/prometheus/secrets:ro
       - prometheus-data:/prometheus
     healthcheck:

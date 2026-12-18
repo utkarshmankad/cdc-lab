@@ -40,12 +40,20 @@ assert all("debugging.md" in r["annotations"]["runbook"] for r in rules.values()
 config = yaml.safe_load(open(sys.argv[1]))
 assert config["global"]["scrape_interval"] == config["global"]["evaluation_interval"] == "15s"
 assert config["alerting"]["alertmanagers"][0]["static_configs"][0]["targets"] == ["alertmanager:9093"]
-targets = {t for job in config["scrape_configs"] for s in job["static_configs"] for t in s["targets"]}
+assert config["scrape_config_files"] == ["scrape/minio.yml"]
+minio = yaml.safe_load(open(sys.argv[2]))
+jobs = config["scrape_configs"] + minio["scrape_configs"]
+targets = {t for job in jobs for s in job["static_configs"] for t in s["targets"]}
 expected = {f"{n}-{i}:9404" for n in ("zookeeper", "kafka", "connect") for i in (1, 2, 3)} | {
     "schema-registry:9404", "cdc-sink:8080", "control-plane-api:8080", "postgres-exporter:9187",
     "kafka-exporter:9308", "minio:9000", "localhost:9090", "alertmanager:9093", "grafana:3000"}
 assert targets == expected, targets ^ expected
-' "$PROMETHEUS/prometheus.yml"
+# The TLS stack scrapes the same way, but encrypted and verified.
+tls = yaml.safe_load(open(sys.argv[3]))
+for job in tls["scrape_configs"]:
+    assert (job.pop("scheme"), job.pop("tls_config")) == ("https", {"ca_file": "/pki/ca.pem", "min_version": "TLS13"})
+assert tls == minio
+' "$PROMETHEUS/prometheus.yml" "$PROMETHEUS/scrape/minio.yml" "$PROMETHEUS/scrape/minio-tls.yml"
 }
 
 @test "every JVM without a Prometheus endpoint runs the JMX exporter with its own rules" {

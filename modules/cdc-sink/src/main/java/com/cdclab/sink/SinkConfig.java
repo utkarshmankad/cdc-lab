@@ -1,5 +1,6 @@
 package com.cdclab.sink;
 
+import com.cdclab.observability.KafkaClientSecurity;
 import com.cdclab.sink.lakehouse.LakehouseTables;
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -38,6 +39,8 @@ import org.apache.iceberg.catalog.TableIdentifier;
  *     CDC_SINK_COMPACTION_MIN_FILES})
  * @param snapshotMaxAge age at which Iceberg snapshots are dropped ({@code
  *     CDC_SINK_SNAPSHOT_MAX_AGE_MS})
+ * @param kafkaSecurity client properties of the SCRAM account ({@code KAFKA_SASL_USERNAME}, {@code
+ *     KAFKA_SASL_PASSWORD}); empty without one
  */
 public record SinkConfig(
     String bootstrapServers,
@@ -56,7 +59,8 @@ public record SinkConfig(
     int dlqMinInsyncReplicas,
     int silverIndexMaxKeys,
     int compactionMinFiles,
-    Duration snapshotMaxAge) {
+    Duration snapshotMaxAge,
+    Map<String, String> kafkaSecurity) {
 
   /** Topic prefix of Debezium change topics ({@code topic.prefix=cdc}, schema {@code public}). */
   public static final String TOPIC_PREFIX = "cdc.public.";
@@ -101,6 +105,7 @@ public record SinkConfig(
     if (snapshotMaxAge.isNegative() || snapshotMaxAge.isZero()) {
       throw new IllegalArgumentException("CDC_SINK_SNAPSHOT_MAX_AGE_MS must be positive");
     }
+    kafkaSecurity = Map.copyOf(kafkaSecurity);
   }
 
   /**
@@ -136,7 +141,9 @@ public record SinkConfig(
         integer(env, "CDC_SINK_DLQ_MIN_INSYNC_REPLICAS", 2),
         integer(env, "CDC_SINK_SILVER_INDEX_MAX_KEYS", 100_000),
         integer(env, "CDC_SINK_COMPACTION_MIN_FILES", 100),
-        Duration.ofMillis(integer(env, "CDC_SINK_SNAPSHOT_MAX_AGE_MS", 300_000)));
+        Duration.ofMillis(integer(env, "CDC_SINK_SNAPSHOT_MAX_AGE_MS", 300_000)),
+        KafkaClientSecurity.clientProperties(
+            env.get("KAFKA_SASL_USERNAME"), env.get("KAFKA_SASL_PASSWORD")));
   }
 
   /**
@@ -169,7 +176,7 @@ public record SinkConfig(
     return TableIdentifier.of(LakehouseTables.BRONZE, table + "_raw");
   }
 
-  /** Never prints the object store secret. */
+  /** Never prints the object store secret or the Kafka password. */
   @Override
   public String toString() {
     return "SinkConfig[bootstrapServers="
@@ -204,6 +211,8 @@ public record SinkConfig(
         + compactionMinFiles
         + ", snapshotMaxAge="
         + snapshotMaxAge
+        + ", kafkaSecurity="
+        + (kafkaSecurity.isEmpty() ? "none" : "[REDACTED]")
         + "]";
   }
 

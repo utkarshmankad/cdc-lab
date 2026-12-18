@@ -460,18 +460,20 @@ M04 and M07 depend only on M03, so they may proceed in parallel. M10 needs both 
 ## Stage 8 — Hardening and release
 
 ### M16 — Local `tls` profile
-- **Status:** PENDING
+- **Status:** DONE (PR #26)
 - **Depends on:** M15
 - **Branch:** `feat/m16-tls-profile`
 - **Sub-milestones:**
-  - [ ] M16.1 — `scripts/dev/gen-local-pki.sh`: CA and leaf certificates generated at runtime into a gitignored directory; never committed.
-  - [ ] M16.2 — Compose profile `tls`:
+  - [x] M16.1 — `scripts/dev/gen-local-pki.sh`: CA and leaf certificates generated at runtime into a gitignored directory; never committed.
+  - [x] M16.2 — Compose overlay `docker-compose.tls.yml` (planned as a profile, see [architecture.md §8](architecture.md)):
     - TLS 1.3 on Kafka, ZooKeeper, Schema Registry, Postgres and MinIO;
     - SASL/SCRAM-SHA-512 on Kafka;
     - memory total re-checked against the 8,192 MiB ceiling.
-  - [ ] M16.3 — Smoke test variant run against the `tls` profile, run nightly.
+  - [x] M16.3 — Smoke test variant run against the `tls` profile, run nightly.
 - **Done when:**
-  - [ ] The [security.md](security.md) Production Hardening Baseline items that can be shown locally pass the TLS smoke test.
+  - [x] The [security.md](security.md) Production Hardening Baseline items that can be shown locally pass the TLS smoke test.
+- **PR:** [PR #26](https://github.com/utkarshmankad/cdc-lab/pull/26)
+- **Verification:** `smoke-tls.sh` passed on Colima and in the job `nightly-tls-smoke` on a GitHub runner ([run 49868887902](https://github.com/utkarshmankad/cdc-lab/actions/runs/49868887902), started manually), with all 87 checks: the full Phase 14 smoke test on the encrypted stack, TLS 1.3 on every endpoint, and refusal of plain connections, TLS 1.2, wrong or missing certificates, a wrong password and forbidden Kafka access. MinIO cannot refuse TLS 1.2. The Phase 15 load passed every threshold on the TLS stack on Colima. All services in all profiles add up to 8,128 of 8,192 MiB. 242 unit and 19 integration tests and the coverage gate pass.
 
 ### M17 — Documentation pass and `v1.0.0`
 - **Status:** PENDING

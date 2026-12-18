@@ -7,6 +7,9 @@
 # postgres-source image for the database probe), so no extra JVM runs inside a memory-capped
 # service container and no port has to be published to the host.
 #
+# On the TLS stack (docker-compose.tls.yml) the same probes run encrypted, with the lab-admin
+# certificate of scripts/dev/gen-local-pki.sh. The brokers tell which stack it is.
+#
 # Usage: stack-health.sh
 # Environment:
 #   STACK_HEALTH_REPORT     evaluate this previously collected report instead of collecting
@@ -41,32 +44,52 @@ if [[ -z "${CDC_SOURCE_DB_PASSWORD:-}" ]]; then
 fi
 export CDC_SOURCE_DB_PASSWORD
 
+# Empty on the default stack.
+tls="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' kafka-1 | sed -n 's/^CDC_TLS_DIR=//p')"
+pki=()
+if [[ -n "$tls" ]]; then pki=(-v "$repo/.pki/lab-admin:/pki:ro"); fi
+
 # Runs inside the Kafka tool container. Every probe is bounded by a timeout, and a failed
 # probe still prints its section, so the evaluator reports what is wrong.
 # shellcheck disable=SC2016 # expanded by the bash inside the tool container
 collector='
 set -u
-bootstrap="kafka-1:9092,kafka-2:9092,kafka-3:9092"
+if [[ -n "$TLS" ]]; then
+  bootstrap="kafka-1:9093,kafka-2:9093,kafka-3:9093"
+  zookeeper() { timeout 5 openssl s_client -quiet -tls1_3 -connect "$1:2281" -CAfile /pki/ca.pem \
+    -cert /pki/tls.crt -key /pki/tls.key -verify_return_error -verify_hostname "$1" 2>/dev/null <<<srvr; }
+  rest=(curl --cacert /pki/ca.pem --cert /pki/tls.crt --key /pki/tls.key)
+  scheme=https
+  printf "%s\n" security.protocol=SSL ssl.keystore.type=PKCS12 ssl.keystore.location=/pki/keystore.p12 \
+    ssl.keystore.password=changeit ssl.truststore.type=PKCS12 ssl.truststore.location=/pki/truststore.p12 \
+    ssl.truststore.password=changeit >/tmp/client.properties
+else
+  bootstrap="kafka-1:9092,kafka-2:9092,kafka-3:9092"
+  zookeeper() { ( exec 3<>"/dev/tcp/$1/2181" && printf srvr >&3 && timeout 5 cat <&3 ); }
+  rest=(curl)
+  scheme=http
+  : >/tmp/client.properties
+fi
 for n in 1 2 3; do
   echo "=== zookeeper-$n"
-  ( exec 3<>"/dev/tcp/zookeeper-$n/2181" && printf srvr >&3 && timeout 5 cat <&3 ) 2>&1 \
+  zookeeper "zookeeper-$n" 2>&1 \
     || echo "ERROR: zookeeper-$n unreachable"
 done
 echo "=== brokers"
-timeout 60 kafka-broker-api-versions --bootstrap-server "$bootstrap" 2>&1 | grep -E "^[^ ]+ \(id: " \
+timeout 60 kafka-broker-api-versions --bootstrap-server "$bootstrap" --command-config /tmp/client.properties 2>&1 | grep -E "^[^ ]+ \(id: " \
   || echo "ERROR: no broker answered"
 echo "=== consumer-offsets"
-timeout 60 kafka-topics --bootstrap-server "$bootstrap" --describe --topic __consumer_offsets 2>&1 \
+timeout 60 kafka-topics --bootstrap-server "$bootstrap" --command-config /tmp/client.properties --describe --topic __consumer_offsets 2>&1 \
   || echo "ERROR: describe failed"
 echo "=== schema-registry"
-curl -s -o /dev/null -w "%{http_code}\n" --max-time 10 http://schema-registry:8081/subjects \
+"${rest[@]}" -s -o /dev/null -w "%{http_code}\n" --max-time 10 "$scheme"://schema-registry:8081/subjects \
   || true
 echo "=== connect-group"
-timeout 30 python3 -I /opt/cdc-lab/connect_group_probe.py cdc-connect-cluster "$bootstrap" 2>&1 \
+timeout 30 python3 -I /opt/cdc-lab/connect_group_probe.py cdc-connect-cluster "$bootstrap" $TLS 2>&1 \
   || echo "ERROR: group probe failed"
 for n in 1 2 3; do
   echo "=== connect-$n-plugins"
-  curl -sS --max-time 10 "http://connect-$n:8083/connector-plugins?connectorsOnly=true" 2>&1 \
+  "${rest[@]}" -sS --max-time 10 "$scheme://connect-$n:8083/connector-plugins?connectorsOnly=true" 2>&1 \
     || echo "ERROR: connect-$n unreachable"
   echo
 done
@@ -78,6 +101,7 @@ done
 # shellcheck disable=SC2016 # expanded by the sh inside the probe container
 pg_collector='
 conn="host=postgres-source port=5432 dbname=retail user=debezium_replicator connect_timeout=10"
+if [ -n "$TLS" ]; then conn="$conn sslmode=verify-full sslrootcert=/pki/ca.pem"; fi
 echo "=== postgres-source"
 psql "$conn replication=database" -X -A -t -F "|" -c "IDENTIFY_SYSTEM" 2>&1 | sed "s/^/identify_system=/"
 psql "$conn" -X -A -t -f - 2>&1
@@ -90,13 +114,13 @@ UNION ALL SELECT 'publication=' || coalesce(string_agg(tablename, ',' ORDER BY t
 
 report="$(mktemp)"
 trap 'rm -f "$report"' EXIT
-docker run --rm --network "$network" --memory 384m \
+docker run --rm --network "$network" --memory 384m -e TLS="$tls" ${pki[@]+"${pki[@]}"} \
   -e KAFKA_HEAP_OPTS="-Xms32m -Xmx128m" \
   -e KAFKA_JVM_PERFORMANCE_OPTS="-XX:MaxMetaspaceSize=96m -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC" \
   -v "$here/lib/connect_group_probe.py:/opt/cdc-lab/connect_group_probe.py:ro" \
   --entrypoint bash "$image" -c "$collector" >"$report"
 PGPASSWORD="$CDC_SOURCE_DB_PASSWORD" docker run --rm -i --network "$network" --memory 64m \
-  -e PGPASSWORD --entrypoint sh "$pg_image" -c "$pg_collector" <<<"$pg_checks" >>"$report"
+  -e PGPASSWORD -e TLS="$tls" ${pki[@]+"${pki[@]}"} --entrypoint sh "$pg_image" -c "$pg_collector" <<<"$pg_checks" >>"$report"
 
 if [[ -n "${STACK_HEALTH_SAVE:-}" ]]; then
   cp "$report" "$STACK_HEALTH_SAVE"

@@ -42,6 +42,25 @@ class SchemaEvolveTest {
     }
   }
 
+  @Test
+  void theTlsStackMovesTheServiceAddresses() {
+    var plain = SchemaEvolve.endpoints(Map.of());
+    assertThat(plain.source()).isEqualTo(Generator.SOURCE_URL);
+    assertThat(plain.catalog()).hasToString("http://iceberg-rest:8181");
+
+    var tls =
+        SchemaEvolve.endpoints(
+            Map.of(
+                "CDC_SOURCE_URL",
+                    "jdbc:postgresql://postgres-source:5432/retail?sslmode=verify-full",
+                "ICEBERG_REST_URI", "https://iceberg-rest:8181",
+                "SCHEMA_REGISTRY_URL", "https://schema-registry:8081"));
+    assertThat(tls.source()).endsWith("sslmode=verify-full");
+    assertThat(tls.catalog()).hasToString("https://iceberg-rest:8181");
+    assertThat(tls.registry()).hasToString("https://schema-registry:8081");
+    assertThat(tls.api()).isEqualTo(plain.api());
+  }
+
   private static InMemoryCatalog catalog(Schema schema) {
     var catalog = new InMemoryCatalog();
     catalog.initialize("test", Map.of());

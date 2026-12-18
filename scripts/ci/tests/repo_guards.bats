@@ -117,7 +117,7 @@ guard_copy() { # sed expression applied to a copy of ci.yml
 }
 
 @test "workflow-guard rejects skip flags outside Phase 5" {
-  run guard_copy 's#run: mvn -B -ntp test#run: mvn -B -ntp -Djacoco.skip=true test#'
+  run guard_copy 's#run: ./mvnw -B -ntp test#run: ./mvnw -B -ntp -Djacoco.skip=true test#'
   [ "$status" -eq 1 ]
   [[ "$output" == *"skip flag"* ]]
 }
@@ -134,9 +134,11 @@ guard_copy() { # sed expression applied to a copy of ci.yml
   [[ "$output" == *"name must be exactly 'Phase 16 / CI gate'"* ]]
 }
 
-@test "workflow-guard limits the failure experiments to nightly and manual runs" {
+@test "workflow-guard limits the nightly jobs to nightly and manual runs" {
   run guard_copy "s#github.event_name == 'workflow_dispatch') \&\&#github.event_name == 'pull_request') \&\&#"
   [ "$status" -eq 1 ]
+  [[ "$output" == *"nightly-experiments: must run"* ]]
+  [[ "$output" == *"nightly-tls-smoke: must run"* ]]
   [[ "$output" == *"must run on schedule and workflow_dispatch only"* ]]
 }
 
@@ -145,6 +147,12 @@ guard_copy() { # sed expression applied to a copy of ci.yml
   [ "$status" -eq 1 ]
   [[ "$output" == *"phase-05-build: only phase-04-format may save the Maven cache"* ]]
   [[ "$output" != *"phase-04-format: only"* ]]
+}
+
+@test "workflow-guard rejects the Maven of the runner, which cannot use the cache" {
+  run guard_copy 's#run: ./mvnw -B -ntp test#run: mvn -B -ntp test#'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"phase-06-unit: use ./mvnw"* ]]
 }
 
 @test "workflow-guard rejects a job with its own Maven cache key" {

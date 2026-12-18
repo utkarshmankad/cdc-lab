@@ -32,20 +32,21 @@ public final class SchemaEvolve {
   /** Where the services are. */
   record Endpoints(String source, URI catalog, URI registry, URI api, URI issuer) {}
 
-  private static final Endpoints COMPOSE =
-      new Endpoints(
-          "jdbc:postgresql://postgres-source:5432/retail?connectTimeout=5&socketTimeout=10",
-          URI.create("http://iceberg-rest:8181"),
-          URI.create("http://schema-registry:8081"),
-          URI.create("http://control-plane-api:8080"),
-          URI.create("http://oauth2-server:8085/default/token"));
+  static Endpoints endpoints(Map<String, String> env) {
+    return new Endpoints(
+        env.getOrDefault("CDC_SOURCE_URL", Generator.SOURCE_URL),
+        URI.create(env.getOrDefault("ICEBERG_REST_URI", "http://iceberg-rest:8181")),
+        URI.create(env.getOrDefault("SCHEMA_REGISTRY_URL", "http://schema-registry:8081")),
+        URI.create("http://control-plane-api:8080"),
+        URI.create("http://oauth2-server:8085/default/token"));
+  }
 
   private SchemaEvolve() {}
 
   public static void main(String[] args) {
     try {
       run(
-          COMPOSE,
+          endpoints(System.getenv()),
           System.getenv("CDC_SCHEMA_EVOLVER_PASSWORD"),
           System.getenv("CDC_OPERATOR_CLIENT_SECRET"));
     } catch (InterruptedException interrupted) {
