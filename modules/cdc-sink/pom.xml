@@ -13,7 +13,7 @@
          HIGH findings with a fix). 1.18.2 shades the fixed 2.22.4; SinkBronzeIT proves the pairing. -->
     <parquet.version>1.18.2</parquet.version>
     <!-- Iceberg's Parquet writer instantiates Hadoop's Configuration; same pins as infra/iceberg-rest/pom.xml. -->
-    <hadoop.version>3.4.3</hadoop.version>
+    <hadoop.version>3.5.0</hadoop.version>
   </properties>
   <description>CDC sink: lakehouse layout (M04), the Kafka-to-Bronze path with its DLQ (M05) and the LSN-guarded Silver path (M06).</description>
   <dependencyManagement>
