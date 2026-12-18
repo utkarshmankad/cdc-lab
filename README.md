@@ -231,6 +231,6 @@ Each script registers the source if needed, starts and stops its own load of 60 
 ## 6. CI/CD & POC Disclaimer
 All PRs are gated by a **16-phase CI/CD pipeline** covering repo hygiene, style, Java 21 compile, unit tests, Testcontainers integration tests, OpenAPI/Avro contracts, SpotBugs + FindSecBugs, CodeQL, dependency & container scans, 80% JaCoCo coverage, smoke tests, and 5x flash-sale performance validation.
 
-Pull requests run Phases 1–16; Phase 16 (`CI gate`) is the required check. Every night at 02:00 UTC the workflow also runs the five failure experiments and the TLS smoke test on `main`. When the experiments or the TLS smoke test fail, the job opens an issue labelled `ci-nightly-failure`, and no release tag is created while one is open ([branching.md §5](branching.md)). A nightly run that fails before those jobs opens no issue, so check the run itself before a release.
+Pull requests run Phases 1–16; Phase 16 (`CI gate`) is the required check. Every night at 02:00 UTC the workflow also runs the five failure experiments and the TLS smoke test on `main`. When any job of the nightly run fails, whether a phase, the experiments or the TLS smoke test, the last job of the run opens one issue labelled `ci-nightly-failure`, and no release tag is created while one is open ([branching.md §5](branching.md)).
 
 > **Note:** `cdc-lab` is a local Proof-of-Concept (POC). Before deploying to production, apply the **Production Hardening Baseline** described in [security.md](security.md).

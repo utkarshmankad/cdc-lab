@@ -675,7 +675,6 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: read
-      issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -724,17 +723,6 @@ jobs:
           path: ci-logs/
           if-no-files-found: ignore
           retention-days: 7
-      - name: Open ci-nightly-failure issue
-        # A manual run reports to whoever started it and must not block a release.
-        if: ${{ failure() && github.event_name == 'schedule' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          gh label create ci-nightly-failure --color B60205 --description "Nightly CI run failed; blocks release tags" --force
-          gh issue create --label ci-nightly-failure \
-            --title "Nightly CI failure: $(date -u +%Y-%m-%d)" \
-            --body "The nightly failure-experiment run failed: ${RUN_URL}. An open issue with this label blocks release tags (branching.md section 5)."
       - name: Tear down
         if: ${{ always() }}
         run: docker compose --profile '*' down -v --remove-orphans || true
@@ -747,7 +735,6 @@ jobs:
     timeout-minutes: 25
     permissions:
       contents: read
-      issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -777,17 +764,67 @@ jobs:
           path: ci-logs/
           if-no-files-found: ignore
           retention-days: 7
-      - name: Open ci-nightly-failure issue
-        # A manual run reports to whoever started it and must not block a release.
-        if: ${{ failure() && github.event_name == 'schedule' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          gh label create ci-nightly-failure --color B60205 --description "Nightly CI run failed; blocks release tags" --force
-          gh issue create --label ci-nightly-failure \
-            --title "Nightly TLS smoke failure: $(date -u +%Y-%m-%d)" \
-            --body "The nightly TLS smoke test failed: ${RUN_URL}. An open issue with this label blocks release tags (branching.md section 5)."
       - name: Tear down
         if: ${{ always() }}
         run: docker compose -f docker-compose.yml -f docker-compose.tls.yml --profile '*' down -v --remove-orphans || true
+
+  nightly-failure-issue:
+    name: Open ci-nightly-failure issue
+    # One issue per failed nightly run, whichever job failed: a phase that fails skips the nightly jobs,
+    # so they cannot report it themselves. A timed-out or cancelled job counts as a failure.
+    # A manual run reports to whoever started it and must not block a release (section 6).
+    needs:
+      - phase-01-detect
+      - phase-02-pr-hygiene
+      - phase-03-repo-guards
+      - phase-04-format
+      - phase-05-build
+      - phase-06-unit
+      - phase-07-integration
+      - phase-08-contract
+      - phase-09-static-analysis
+      - phase-10-codeql
+      - phase-11-dependencies
+      - phase-12-container
+      - phase-13-coverage
+      - phase-14-smoke
+      - phase-15-performance
+      - phase-16-ci-gate
+      - nightly-experiments
+      - nightly-tls-smoke
+    if: ${{ always() && github.event_name == 'schedule' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Open one issue for this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NEEDS: ${{ toJSON(needs) }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          # A re-run of the same run must not open a second issue.
+          existing=$(gh issue list --label ci-nightly-failure --state open --limit 100 --json number,title \
+            --jq "map(select(.title | endswith(\"(run ${RUN_ID})\"))) | .[0].number // empty")
+          if [[ -n "$existing" ]]; then
+            echo "Issue #${existing} is already open for run ${RUN_ID}." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          failed=$(jq -r 'to_entries[] | select(.value.result == "failure" or .value.result == "cancelled")
+            | "- `\(.key)`: \(.value.result)"' <<<"$NEEDS")
+          {
+            echo "The nightly CI run failed: ${RUN_URL}"
+            echo
+            echo "Jobs that did not succeed:"
+            echo "$failed"
+            echo
+            echo "An open issue with this label blocks release tags (branching.md section 5)."
+          } >"$RUNNER_TEMP/issue.md"
+          gh label create ci-nightly-failure --color B60205 --description "Nightly CI run failed; blocks release tags" --force
+          gh issue create --label ci-nightly-failure \
+            --title "Nightly CI failure: $(date -u +%Y-%m-%d) (run ${RUN_ID})" \
+            --body-file "$RUNNER_TEMP/issue.md"

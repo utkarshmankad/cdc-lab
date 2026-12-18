@@ -142,6 +142,42 @@ guard_copy() { # sed expression applied to a copy of ci.yml
   [[ "$output" == *"must run on schedule and workflow_dispatch only"* ]]
 }
 
+@test "workflow-guard grants issues: write only to the nightly failure issue job" {
+  run guard_copy '/^  nightly-experiments:/,/^      contents: read$/ s/^      contents: read$/      contents: read\n      issues: write/'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"nightly-experiments: permission 'issues: write' is not allowed here"* ]]
+}
+
+@test "workflow-guard lets no other job open an issue" {
+  run guard_copy 's#run: scripts/ci/pr-hygiene.sh#run: gh issue create --title x --body y#'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"phase-02-pr-hygiene: only nightly-failure-issue may open issues"* ]]
+}
+
+@test "workflow-guard requires the issue job to wait for every other job" {
+  run guard_copy '/^      - nightly-tls-smoke$/d'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"nightly-failure-issue: needs must list every other job"* ]]
+}
+
+@test "workflow-guard requires the issue job to run after any failure" {
+  run guard_copy 's#{{ always() \&\& github.event_name#{{ !failure() \&\& github.event_name#'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"nightly-failure-issue: if: must be always()"* ]]
+}
+
+@test "workflow-guard keeps manual runs from opening a nightly failure issue" {
+  run guard_copy "s#always() \&\& github.event_name == 'schedule' \&\&#always() \&\& (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') \&\&#"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"nightly-failure-issue: must run on schedule only"* ]]
+}
+
+@test "workflow-guard requires the nightly failure issue job" {
+  run guard_copy '/^  nightly-failure-issue:$/,$d'
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"nightly-failure-issue: missing"* ]]
+}
+
 @test "workflow-guard lets only Phase 4 save the Maven cache" {
   run guard_copy '/cache-read-only: true/d'
   [ "$status" -eq 1 ]

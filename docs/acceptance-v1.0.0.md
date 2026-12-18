@@ -68,5 +68,5 @@ The nightly job runs all five every night on `main`. Earlier proofs: M13 [run 49
 `v1.0.0` is tagged by the owner on `main` after PR #27 is merged ([branching.md §5](../branching.md)):
 
 1. No open issue labelled `ci-nightly-failure`.
-2. The latest scheduled nightly run on `main` passed. A run that fails before the nightly jobs opens no issue, so check the run itself.
+2. The latest scheduled nightly run on `main` passed. A failed nightly run opens a `ci-nightly-failure` issue, whichever job failed; a run that is still going has not opened one yet.
 3. Tag the merge commit, for example `git tag -a v1.0.0 -m "cdc-lab v1.0.0" <merge-sha> && git push origin v1.0.0`, and publish [release-notes-v1.0.0.md](release-notes-v1.0.0.md) with it.

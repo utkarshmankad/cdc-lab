@@ -156,7 +156,7 @@ The pipeline is implemented as **one** workflow, `.github/workflows/ci.yml`, con
 | `phase-16-ci-gate` | `Phase 16 / CI gate` | 1–15, `if: always()` |
 
 - Every job 2–15 reads Phase 1's `applicable` output in its job-level `if:`; no other `if:` may skip a phase (§5.1).
-- The nightly failure experiments (§6) and the TLS smoke test run in two separate jobs, `nightly-experiments` and `nightly-tls-smoke`, in the same workflow. Their `if:` admits only the `schedule` and `workflow_dispatch` events, which `workflow-guard.sh` checks. They are **not** among the 16 phases and **not** in Phase 16's `needs:`.
+- The nightly failure experiments (§6) and the TLS smoke test run in two separate jobs, `nightly-experiments` and `nightly-tls-smoke`, in the same workflow. Their `if:` admits only the `schedule` and `workflow_dispatch` events, which `workflow-guard.sh` checks. They are **not** among the 16 phases and **not** in Phase 16's `needs:`. A third extra job, `nightly-failure-issue`, opens the `ci-nightly-failure` issue of a failed nightly run (§6).
 - Build outputs needed downstream (Phase 5 jars, Phase 6/7 JaCoCo exec files, Phase 12 images) pass between jobs via `actions/upload-artifact` / `actions/download-artifact` (images as `docker save` tarballs), subject to §5.3 redaction and 7-day expiry.
 - `ci.yml` with all 16 jobs is delivered by milestone **M00** ([branching.md §0](../branching.md)); jobs 4–15 contain their real commands from M00 onward and report `not-applicable` (`no-maven-project` / `no-compose-stack`) until M01 delivers `pom.xml` and `docker-compose.yml`.
 
@@ -185,7 +185,7 @@ Maven Central limits downloads (HTTP 429) and has failed phases that had nothing
 - Maven plugins MUST declare explicit versions in the parent POM.
 
 ### 5.3 Secrets & Permissions
-- Workflow-level `permissions: contents: read`; elevate per job only (`security-events: write` for CodeQL, `pull-requests: read` for PR hygiene).
+- Workflow-level `permissions: contents: read`; elevate per job only (`security-events: write` for CodeQL, `pull-requests: read` for PR hygiene, `issues: write` for `nightly-failure-issue` only).
 - CI uses **only synthetic credentials** from `.env.example`. No repository secrets are required for any phase; adding one needs a documented rationale in this file.
 - Uploaded artifacts (test reports, compose logs) MUST pass through `LogSanitizer`-equivalent redaction (`scripts/ci/redact-logs.sh`) and expire after **7 days**.
 
@@ -215,13 +215,14 @@ A pull request's workflow run uses the PR's own `ci.yml`. Running the Phase 1 an
 In addition to all 16 phases (no path filtering), the nightly run starts `traffic-generator` (`docker compose --profile load up -d --wait traffic-generator`) and executes the 5 controlled failure experiments in `scripts/experiments/` ([testing.md §8](../testing.md)):
 `connector-outage.sh`, `worker-crash.sh`, `schema-evolution.sh`, `incremental-snapshot.sh`, `sink-outage.sh`.
 
-- Experiments are **not** a PR merge gate (runtime and fault injection make them unsuitable per-PR), but a nightly failure automatically opens a GitHub issue labelled `ci-nightly-failure` (`issues: write` on that job only).
+- Experiments are **not** a PR merge gate (runtime and fault injection make them unsuitable per-PR).
+- **Failure issue:** a scheduled run that fails **anywhere** opens one GitHub issue labelled `ci-nightly-failure`: in any of the 16 phases, in `nightly-experiments` or in `nightly-tls-smoke`. A failing phase skips the nightly jobs, so they cannot report it themselves. The issue is opened by the last job of the workflow, `nightly-failure-issue`, which `needs:` every other job, runs with `if: always()` on `schedule` only, and counts a `failure` or `cancelled` result (a timeout included). It is the only job with `issues: write` and the only one that may run `gh issue create`. The issue lists the jobs that did not succeed and links the run. The title ends with `(run <run id>)`; a re-run of the same run finds the open issue and opens no second one. `workflow-guard.sh` checks all of this.
 - **Manual runs** (owner-approved 2026-12-15, M13): `workflow_dispatch` runs the same job on any branch, so a milestone can prove its experiments on hosted runners before it is merged. The input `experiment_rounds` (`1` or `3`) repeats each experiment in a row; the nightly run always uses 1. A failed manual run opens no issue, because it says nothing about `main`.
   ```bash
   gh workflow run ci.yml --ref <branch> -f experiment_rounds=3
   ```
 - The redacted Compose logs of the job are uploaded as `experiment-logs`.
-- **TLS smoke test** (M16): the job `nightly-tls-smoke` runs `scripts/ci/smoke-tls.sh` ([testing.md §6.1](../testing.md)) on a runner of its own, with the images of Phase 12. The same rules apply: no merge gate, also on manual runs, and a nightly failure opens a `ci-nightly-failure` issue. Its logs are uploaded as `tls-smoke-logs`.
+- **TLS smoke test** (M16): the job `nightly-tls-smoke` runs `scripts/ci/smoke-tls.sh` ([testing.md §6.1](../testing.md)) on a runner of its own, with the images of Phase 12. The same rules apply: no merge gate, also on manual runs, and a nightly failure opens the run's `ci-nightly-failure` issue. Its logs are uploaded as `tls-smoke-logs`.
 - An open `ci-nightly-failure` issue blocks the next release tag (§5 of [branching.md](../branching.md)) until it is resolved.
 
 ---
