@@ -163,6 +163,7 @@ Registers a new Debezium PostgreSQL source in `control_plane` DB and deploys the
   }
 }
 ```
+- **Status semantics:** `status` is the state stored by the last lifecycle request or detail read (§3.3); the list does not ask Kafka Connect. Read `GET /api/v1/sources/{sourceId}` for the live state, which also updates the stored one.
 - **Failure Modes:** `400` (`INVALID_CURSOR` / `INVALID_LIMIT`), `401`, `403`.
 
 ---

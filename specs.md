@@ -138,7 +138,7 @@ All services run in Docker Compose on macOS (24 GB host, Colima VM) with hard co
 
 *Ad-hoc lakehouse SQL verification uses embedded/CLI DuckDB without adding a persistent query-engine container.*
 
-> **Decision D1 — container count:** `docker compose up -d` starts the **22 core containers** (7,168 MiB of `mem_limit`). `traffic-generator` is on-demand behind the Compose profile `load` (`docker compose --profile load up -d traffic-generator`, +128 MiB), used by the performance test and failure experiments. `kafka-ui` is on-demand behind the profile `ui` (`docker compose --profile ui up -d kafka-ui`, +512 MiB; owner request, 2026-12-12, M10). The 7,808 MiB total is the worst case with both profiles active; the one-shot `minio-bootstrap` adds 128 MiB while it runs, and Phase 3 `compose-budget.sh` sums every service in every profile against the 8,192 MiB ceiling.
+> **Decision D1 — container count:** `docker compose up -d` starts the **22 core containers** (7,168 MiB of `mem_limit`). `traffic-generator` is on-demand behind the Compose profile `load` (`docker compose --profile load up -d traffic-generator`, +128 MiB), used by the performance test and failure experiments. `kafka-ui` is on-demand behind the profile `ui` (`docker compose --profile ui up -d kafka-ui`, +512 MiB; owner request, 2026-12-12, M10). The 7,808 MiB total is the worst case with both profiles active; the one-shot `minio-bootstrap` adds 160 MiB while it runs (7,968 MiB in all), and Phase 3 `compose-budget.sh` sums every service in every profile against the 8,192 MiB ceiling.
 
 ### 5.2 Security & Public Repository Hygiene
 - No credentials, private keys, tokens, or PII committed to Git (`.env.example` only; local secrets gitignored).
