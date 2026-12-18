@@ -143,7 +143,7 @@
     <dependency>
       <groupId>com.fasterxml.woodstox</groupId>
       <artifactId>woodstox-core</artifactId>
-      <version>5.4.0</version>
+      <version>7.3.0</version>
       <scope>runtime</scope>
     </dependency>
     <dependency>
